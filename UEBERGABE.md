@@ -1,6 +1,6 @@
 # Übergabe: „Termin finden – Moritz & Lara“
 
-> Für einen neuen Claude-Chat: Bitte diese Datei und danach `README.md` lesen. Hier steht der vollständige Projektstand vom 29.11.2026.
+> Für einen neuen Claude-Chat: Bitte diese Datei und danach `README.md` lesen. Hier steht der vollständige Projektstand vom 29.11.2026 (zuletzt aktualisiert am Ende des zweiten Chats auf dem Linux-Rechner).
 
 ## Ziel
 Eine Web-App, in der Moritz verfügbare Termine freigibt. Lara wählt über einen persönlichen Link Zeiten und Aktivitäten aus und legt ein passendes Treffen fest oder schickt einen Vorschlag. Grundlage war ein ausführlicher Entwicklungsauftrag:
@@ -56,61 +56,71 @@ requirements-dev.txt         pytest, psycopg[binary]
 - Zeiten werden als `timestamptz` gespeichert und in Europe/Berlin angezeigt; die .ics-Datei nutzt UTC. Uhrzeiten, die es wegen der Zeitumstellung nicht gibt, werden abgelehnt.
 - Für Tests lässt sich die Zeit über die Sitzungsvariable `datetool.now` festsetzen (Funktion `_now()`).
 
-## Stand der Prüfungen
-- ✅ **UI-Test Laras Seite** (Edge über Playwright, 390 px, mit Mock-Backend; das Testskript lag nur im temporären Ordner und wurde nicht übernommen): 27/27 bestanden. Geprüft wurden:
-  - Überschrift steht oben
-  - Zurückgehen behält die Angaben
-  - nur passende Kombinationen
-  - „Überrasch mich“
-  - Tastaturbedienung und sichtbarer Fokus
-  - Sommer- und Winterzeit
-  - kein „null“-Text
-- ✅ **UI-Smoke-Test Verwaltung:** 10/10 bestanden.
-- ✅ **.ics-Dateien:** mit der Bibliothek `icalendar` geprüft, Sommer- und Winterzeit korrekt (jeweils 17:00 Uhr Berliner Zeit).
-- ✅ **Datenbanktests:** 33/33 bestanden (29.11.2026, Linux-Rechner, lokales PostgreSQL 16.2 über das pip-Paket `pgserver`). Die Migration ließ sich fehlerfrei einspielen. Der einzige Fehler steckte in den Tests selbst: `test_activity_admin_crud_and_reorder` und `test_activity_edit_does_not_change_confirmed_meeting` veränderten die Aktivitäten dauerhaft, und 10 andere Tests schlugen deshalb fehl. Behoben in `tests/conftest.py`: Der Ausgangsstand der Aktivitäten wird gesichert und vor jedem Test wiederhergestellt. Die Suite lief stabil 6-mal, darunter einmal in umgekehrter Reihenfolge.
-- ⏳ **Offen:** Kalender-Import auf einem echten iPhone, echter E-Mail-Versand.
-- ✅ **GitHub:** Code auf `main` gepusht (29.11.2026), GitHub Pages aus `main` mit Ordner `/docs` ist aktiv, beide Seiten antworten mit 200. Die Seiten zeigen „noch nicht eingerichtet“, bis `config.js` befüllt ist.
-- ❌ **Noch nicht passiert:** kein Supabase-Projekt verknüpft. Auf dem Linux-Rechner fehlt noch die Supabase CLI (`npx supabase …` geht auch).
+## Aktueller Stand (Ende Chat 2, 29.11.2026)
+
+**Kurzfassung:** Code ist getestet und auf GitHub, Pages ist live. Das Supabase-Projekt existiert, ist aber **noch leer und nicht verknüpft**. Als Nächstes muss der Nutzer die Supabase CLI anmelden und verknüpfen (siehe „Nächste Schritte“), danach übernimmt Claude.
+
+### Rechner und Werkzeuge
+- Linux-Rechner, Projekt lag zuletzt in `/media/canvastino/INTENSO1/xx Datetool`. **Der Nutzer verschiebt den Ordner**, also den neuen Pfad nehmen. Der Ordner ist ein Git-Repo (`origin` = `https://github.com/MoritzSchallenberg/Datetime-Finder.git`, Branch `main` folgt `origin/main`) und lässt sich einfach mitverschieben.
+- `git` und `gh` sind installiert, `gh` ist als **MoritzSchallenberg** angemeldet.
+- Git-Commits: Der Nutzer hat sich **ausdrücklich für seine globale Git-Adresse (Gmail)** entschieden, obwohl das Repo öffentlich ist. Keine noreply-Adresse setzen.
+- Supabase CLI: nicht installiert, läuft aber über `npx supabase …` (getestet mit Version 3.4.0). **Noch nicht angemeldet** (`AccessTokenRequiredError`).
+- Kein Docker, kein System-Postgres. Für die Tests wird ein Wegwerf-Postgres über pip genutzt (siehe unten).
+
+### GitHub
+- Commits auf `main`: `b2265b1` Initial commit (vorhanden gewesen), `5a78525` gesamtes Projekt, danach Übergabe-Updates.
+- GitHub Pages: aus `main`, Ordner `/docs`, aktiv und gebaut. Beide Seiten liefern 200:
+  - Verwaltung: https://moritzschallenberg.github.io/Datetime-Finder/admin.html
+  - Laras Seite: https://moritzschallenberg.github.io/Datetime-Finder/
+- `docs/assets/config.js` ist noch leer. Deshalb zeigen beide Seiten absichtlich „noch nicht eingerichtet“ (kein Absturz).
+
+### Supabase
+- **Projekt-URL:** `https://fhexnfdmzrthnvnydijr.supabase.co`, **Projekt-Referenz:** `fhexnfdmzrthnvnydijr`. Die API antwortet ohne Schlüssel mit 401, das Projekt existiert also.
+- Noch **nicht** passiert: CLI-Login, `link`, Migration, Admin-Freischaltung, Key in `config.js`.
+- Ob der Nutzer Registrierungen schon abgeschaltet und den Admin-Benutzer angelegt hat, ist **unbekannt**. Nachfragen.
+- Die Admin-E-Mail hat der Nutzer noch nicht genannt.
+
+### Prüfungen
+- ✅ **UI-Test Laras Seite** (Edge über Playwright, 390 px, Mock-Backend; Testskript wurde nicht übernommen): 27/27. Geprüft wurden Überschrift oben, Zurückgehen behält die Angaben, nur passende Kombinationen, „Überrasch mich“, Tastaturbedienung und Fokus, Sommer- und Winterzeit, kein „null“-Text.
+- ✅ **UI-Smoke-Test Verwaltung:** 10/10.
+- ✅ **.ics-Dateien:** mit `icalendar` geprüft, Sommer- und Winterzeit korrekt.
+- ✅ **Datenbanktests 33/33** gegen lokales PostgreSQL 16.2. Die Migration lief fehlerfrei. Der einzige Fehler lag in den Tests: Zwei Tests veränderten die Aktivitäten dauerhaft, und 10 andere schlugen deshalb fehl. Behoben in `tests/conftest.py` (Ausgangsstand der Aktivitäten wird gesichert und vor jedem Test wiederhergestellt). 6 Läufe stabil, einer davon in umgekehrter Reihenfolge.
+  - **So wiederholen** (die venv lag im temporären Ordner und ist weg):
+    ```bash
+    python3 -m venv /tmp/dtvenv && /tmp/dtvenv/bin/pip install pytest "psycopg[binary]" pgserver
+    /tmp/dtvenv/bin/python -c "import pgserver; print(pgserver.get_server('/tmp/dtpg', cleanup_mode=None).get_uri())"
+    TEST_DATABASE_URL="<ausgegebene URI>" /tmp/dtvenv/bin/pytest -p no:cacheprovider -q
+    ```
+- ⏳ **Offen:** Test gegen das echte Supabase-Projekt, Kalender-Import auf einem echten iPhone, echter E-Mail-Versand.
+
+### Besprochen: Variante ohne Supabase (nicht gewählt)
+Der Nutzer fragte, ob es auch ohne Supabase geht. Vorgeschlagen wurde eine rein statische Variante: Die freien Zeiten stecken im Link nach `#`, die Kombinationslogik wird von plpgsql nach JS übertragen, und Lara schickt ihre Wahl per WhatsApp- oder Mail-Link zurück, dazu die .ics-Datei. Dabei fallen Login, gespeicherter Stand, Benachrichtigungen und Vorschläge innerhalb der App weg. Danach hat der Nutzer die Supabase-URL geschickt, also **weiter mit Supabase**. Falls er doch wechseln will, die Variante wieder aufgreifen und den Supabase-Stand in der Git-Historie lassen.
 
 ## Nächste Schritte
 
-**Nutzer (einmalig):**
-1. Git installieren: <https://git-scm.com/download/win>.
-2. GitHub CLI installieren: `winget install GitHub.cli`.
-3. VS Code neu starten.
-4. Bei GitHub anmelden: `gh auth login` (GitHub.com → HTTPS → Browser).
-5. Commit-Namen setzen:
-   ```
-   git config --global user.name "Moritz Schallenberg"
-   git config --global user.email "<Adresse>"
-   ```
-   Tipp: Die anonyme Adresse `…@users.noreply.github.com` hält die echte E-Mail aus den Commits heraus.
-6. Auf supabase.com ein Projekt anlegen (Region z. B. Frankfurt) und das Datenbank-Passwort merken.
-7. Supabase CLI installieren: über <https://github.com/supabase/cli/releases> oder `scoop install supabase`.
-8. Bei Supabase anmelden: `supabase login`.
-9. Die Projekt-Referenz weitergeben, z. B. `abcdefghijkl` aus `abcdefghijkl.supabase.co`.
-10. Im Supabase-Dashboard:
-    - Registrierungen abschalten.
-    - Admin-Benutzer anlegen (Authentication → Users → Add user, „Auto confirm“).
-11. Geheime Schlüssel selbst eingeben, **nicht in den Chat**:
-    ```
-    supabase secrets set RESEND_API_KEY=… MAIL_FROM=… NOTIFY_EMAIL_TO=… ADMIN_URL=…
-    ```
+**Nutzer (im Terminal im Projektordner, Passwörter nur dort und nicht im Chat):**
+```bash
+cd "<neuer Projektordner>"
+npx supabase login                                      # Browser öffnet sich
+npx supabase link --project-ref fhexnfdmzrthnvnydijr    # fragt nach dem Datenbank-Passwort
+```
+Datenbank-Passwort vergessen? Unter Project Settings → Database zurücksetzen.
 
-**Danach durch Claude (jeweils nach Freigabe des Nutzers):**
-1. ~~Repo verknüpfen, committen und pushen.~~ Erledigt.
-2. ~~GitHub Pages auf `main`, Ordner `/docs` stellen.~~ Erledigt.
-3. Supabase verknüpfen und die Migration einspielen:
-   ```
-   supabase link --project-ref <ref>
-   supabase db push
-   ```
-4. `setup_admin.sql` mit der Admin-E-Mail ausführen.
-5. URL und anon-Key in `docs/assets/config.js` eintragen und erneut pushen.
-6. ~~Die 33 Datenbanktests laufen lassen.~~ Erledigt, siehe oben. Optional zusätzlich gegen das Supabase-Projekt laufen lassen. Das Datenbank-Passwort setzt der Nutzer dafür selbst als `TEST_DATABASE_URL`.
+Im Supabase-Dashboard, falls noch nicht erledigt:
+1. Authentication → Sign In / Providers: „Allow new users to sign up“ **aus**.
+2. Authentication → Users → „Add user“: Admin-E-Mail und Passwort, „Auto confirm“ an.
+3. Claude die **Admin-E-Mail** nennen.
+
+**Danach durch Claude (jeweils nach Freigabe):**
+1. Prüfen, dass `link` geklappt hat (`npx supabase projects list`, verknüpftes Projekt ist markiert). `link` legt eventuell `supabase/config.toml` an; `supabase/.temp/` steht schon in `.gitignore`.
+2. `npx supabase db push`, damit die Migration `20261129000000_datetool.sql` eingespielt wird. Fragt `db push` erneut nach dem Passwort, muss der Nutzer den Befehl selbst ausführen.
+3. Den anon-Key holen: `npx supabase projects api-keys --project-ref fhexnfdmzrthnvnydijr`. Den **anon**-Key (Legacy-JWT, beginnt mit `eyJ`) nehmen, auf keinen Fall `service_role`. Der Code schickt den Key als `apikey` und als `Authorization: Bearer` und wurde nur mit dem JWT-anon-Key gedacht. Mit den neuen `sb_publishable_…`-Keys müsste das zuerst geprüft werden.
+4. In `docs/assets/config.js` eintragen: `supabaseUrl: "https://fhexnfdmzrthnvnydijr.supabase.co"` und den anon-Key. Committen, pushen, auf den Pages-Build warten.
+5. Admin freischalten: `setup_admin.sql` mit der echten E-Mail im SQL Editor ausführen lassen (die E-Mail nicht ins Repo committen) oder per CLI, falls möglich.
+6. Kurz prüfen, dass `guest_*`-RPC mit ungültigem Token sauber antwortet und dass sich die Verwaltung einloggen kann (der Nutzer meldet sich an).
 7. Optional:
-   - E-Mail einrichten: `supabase functions deploy notify-email`, dann den Database Webhook auf `notifications` (INSERT) zur Funktion `notify-email` anlegen und in der Verwaltung den Haken „E-Mail-Versand ist eingerichtet“ setzen.
-   - Den Demo-Ablauf mit `demo_seed.sql` durchklicken und danach `demo_remove.sql` ausführen.
+   - E-Mail einrichten: Der Nutzer setzt `npx supabase secrets set RESEND_API_KEY=… MAIL_FROM=… NOTIFY_EMAIL_TO=… ADMIN_URL=…` selbst. Danach `npx supabase functions deploy notify-email`, einen Database Webhook auf `notifications` (INSERT) zu `notify-email` anlegen und in der Verwaltung „E-Mail-Versand ist eingerichtet“ anhaken.
+   - Demo mit `demo_seed.sql` durchklicken, danach `demo_remove.sql`.
 
 ## Nutzung nach dem Deployment
 - **Termine eintragen:** In der Verwaltung „Termin hinzufügen“ → Datum, Beginn, „Verfügbar bis“, erlaubte Aktivitäten. Vorher die Dauern unter „Aktivitäten“ anpassen.
