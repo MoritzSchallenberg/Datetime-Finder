@@ -1,0 +1,3 @@
+# Nur für die automatisierten Datenbanktests (nicht für den Betrieb nötig)
+pytest>=8
+psycopg[binary]>=3.2
