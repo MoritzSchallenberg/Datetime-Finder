@@ -7,6 +7,6 @@
 // Funktionen. NIEMALS den "service_role"-Schlüssel hier eintragen!
 // =====================================================================
 window.DATETOOL_CONFIG = {
-  supabaseUrl: "",      // z. B. "https://abcdefghijkl.supabase.co"
-  supabaseAnonKey: "",  // "anon public" key
+  supabaseUrl: "https://fhexnfdmzrthnvnydijr.supabase.co",
+  supabaseAnonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZoZXhuZmRtenJ0aG52bnlkaWpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5Nzk2NTAsImV4cCI6MjExMTU1NTY1MH0.mrANDjdulj2AxenCVxvcxVwwqJ3_w3Ss6fkzQ415waM", // "anon public" key
 };
