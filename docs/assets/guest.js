@@ -1,102 +1,149 @@
-// Laras persönliche Seite.
+// Laras persönliche Seite: Sie markiert im Wochenraster, wann sie Zeit hat,
+// wählt je Zeit ihre Lieblingsaktivität und schickt das an Moritz.
 (function () {
   "use strict";
-  const { h, clear, fmtDate, fmtDateShort, fmtTime, fmtRange, groupByDate, newKey, rpc, nowLocal } = DT;
+  const { h, clear, fmtDate, fmtDateShort, fmtTime, fmtRange, rpc, nowLocal } = DT;
 
   const app = document.getElementById("app");
   const noticeEl = document.getElementById("notice");
   const token = decodeURIComponent((location.hash || "").replace(/^#/, "").trim());
-  const DRAFT_KEY = "datetool-draft-" + token.slice(0, 10);
+  const DRAFT_KEY = "datetool-avail-" + token.slice(0, 10);
+
+  const FIRST_HOUR = 8;     // erste Zeile: 08:00–09:00
+  const LAST_HOUR = 23;     // letzte Zeile: 23:00–24:00
+  const MAX_WEEKS = 26;     // so weit kann Lara nach vorn blättern
+  const WD_SHORT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+  const WD_LONG = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+  const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 
   const S = {
-    state: null,      // letzter Serverstand
+    state: null,         // letzter Serverstand
     step: 1,
-    draft: emptyDraft(),
-    result: null,     // {options, reasons, picks}
-    chosen: null,     // Option-ID
-    idem: null,       // Idempotenzschlüssel für den aktuellen Abschlussversuch
+    cells: new Set(),    // "YYYY-MM-DD|H" = Stunde H bis H+1 (Berliner Zeit)
+    choice: {},          // "YYYY-MM-DD|H" -> { activity_id, custom_text } (gilt für den ganzen Block)
+    message: "",
+    week: 0,             // 0 = aktuelle Woche
+    focusKey: null,      // Zelle mit tabindex=0 (Tastaturbedienung)
+    editing: false,      // Lara ändert bereits gesendete Zeiten
     busy: false,
     error: "",
-    errorField: "",
-    wizard: false,    // Lara will trotz offenem Vorschlag neu auswählen
     sig: "",
-    touched: {},
   };
 
-  function emptyDraft() {
-    return { slot_ids: [], activity_ids: [], custom_activity: "", message: "", alt_date: "", alt_start: "", alt_end: "", saved_at: 0 };
+  // ---------- Datumshelfer (reine Kalenderdaten, Berliner Zeit) ----------
+  const pad = (n) => String(n).padStart(2, "0");
+  const dObj = (ds) => new Date(ds + "T12:00:00Z");
+  function addDays(ds, n) { const d = dObj(ds); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  const weekday = (ds) => dObj(ds).getUTCDay();
+  const dayNum = (ds) => Number(ds.slice(8, 10));
+  const monthName = (ds) => MONTHS[Number(ds.slice(5, 7)) - 1];
+  function mondayOf(ds) { return addDays(ds, -((weekday(ds) + 6) % 7)); }
+  const hhmm = (hour) => pad(hour) + ":00";
+  const longDay = (ds) => `${WD_LONG[weekday(ds)]}, ${dayNum(ds)}. ${monthName(ds)}`;
+  const timeSpan = (b) => `${hhmm(b.start)}–${hhmm(b.end)} Uhr`;
+
+  function weekDates(offset) {
+    const mon = addDays(mondayOf(nowLocal().date), offset * 7);
+    return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
+  }
+  function isPast(ds, hour) {
+    const now = nowLocal();
+    if (ds < now.date) return true;
+    if (ds > now.date) return false;
+    return hour <= Number(now.time.slice(0, 2));
+  }
+  const key = (ds, hour) => `${ds}|${hour}`;
+  function parseKey(k) { const [ds, hs] = k.split("|"); return { ds, hour: Number(hs) }; }
+
+  // ---------- Zellen -> Blöcke ----------
+  function blocks() {
+    const byDay = {};
+    for (const k of S.cells) {
+      const { ds, hour } = parseKey(k);
+      (byDay[ds] = byDay[ds] || []).push(hour);
+    }
+    const out = [];
+    for (const ds of Object.keys(byDay).sort()) {
+      const hours = byDay[ds].sort((a, b) => a - b);
+      let start = hours[0], prev = hours[0];
+      for (let i = 1; i <= hours.length; i++) {
+        if (i < hours.length && hours[i] === prev + 1) { prev = hours[i]; continue; }
+        out.push({ ds, start, end: prev + 1, key: key(ds, start) });
+        if (i < hours.length) { start = prev = hours[i]; }
+      }
+    }
+    return out;
+  }
+  function blockChoice(b) {
+    for (let hr = b.start; hr < b.end; hr++) {
+      const c = S.choice[key(b.ds, hr)];
+      if (c) return c;
+    }
+    return { activity_id: null, custom_text: "" };
+  }
+  function setBlockChoice(b, c) {
+    for (let hr = b.start; hr < b.end; hr++) S.choice[key(b.ds, hr)] = c;
+  }
+  function dropPastCells() {
+    for (const k of [...S.cells]) { const { ds, hour } = parseKey(k); if (isPast(ds, hour)) S.cells.delete(k); }
   }
 
-  // ---------- Entwurf (nur ergänzend; maßgeblich ist der Server) ----------
+  // ---------- Entwurf (ergänzend; maßgeblich ist der Server) ----------
   function saveLocal() {
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ draft: { ...S.draft, saved_at: Date.now() }, step: S.step, chosen: S.chosen, idem: S.idem }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ cells: [...S.cells], choice: S.choice, message: S.message, saved_at: Date.now() }));
     } catch (e) { /* privater Modus o. Ä. */ }
   }
-  function loadLocal() {
-    try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch (e) { return null; }
-  }
+  function loadLocal() { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch (e) { return null; } }
   function dropLocal() { try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* egal */ } }
 
-  // ---------- Helfer ----------
+  function fromServer() {
+    S.cells = new Set(); S.choice = {};
+    for (const w of S.state.windows || []) {
+      const start = Number(w.local_start.slice(0, 2));
+      const endH = Number(w.local_end.slice(0, 2)), endM = Number(w.local_end.slice(3, 5));
+      const end = endM > 0 ? endH + 1 : endH;
+      for (let hr = start; hr < end; hr++) {
+        if (hr < FIRST_HOUR || hr > LAST_HOUR) continue;
+        const k = key(w.local_date, hr);
+        S.cells.add(k);
+        if (w.activity_id) S.choice[k] = { activity_id: w.activity_id, custom_text: w.custom_text || "" };
+      }
+    }
+    S.message = S.state.message || "";
+  }
+  function initDraft() {
+    const local = loadLocal();
+    const srvTime = S.state.availability_updated_at ? Date.parse(S.state.availability_updated_at) : 0;
+    if (local && local.saved_at >= srvTime && Array.isArray(local.cells)) {
+      S.cells = new Set(local.cells); S.choice = local.choice || {}; S.message = local.message || "";
+      if (S.state.windows.length) S.editing = true; // ungesendete Änderungen weiterbearbeiten
+    } else {
+      fromServer();
+    }
+    const activeIds = new Set(acts().map((a) => a.id));
+    for (const k of Object.keys(S.choice)) {
+      if (S.choice[k] && S.choice[k].activity_id && !activeIds.has(S.choice[k].activity_id)) delete S.choice[k];
+    }
+    dropPastCells();
+    initWeekFromCells(); // erste Woche mit markierten Zeiten anzeigen
+  }
+
+  // ---------- Allgemein ----------
   const host = () => (S.state && S.state.host_name) || "Moritz";
   const acts = () => (S.state ? S.state.activities : []);
   const actById = (id) => acts().find((a) => a.id === id);
-  const kindSelected = (kind) => S.draft.activity_ids.some((id) => (actById(id) || {}).kind === kind);
-  const slotById = (id) => S.state.slots.find((s) => s.id === id);
 
   function signature(st) {
     return JSON.stringify([st.meeting && [st.meeting.id, st.meeting.sequence, st.meeting.status],
-      st.host_proposal && st.host_proposal.id, (st.open_proposals || []).map((p) => p.id), st.notice]);
+      st.host_proposal && st.host_proposal.id, st.notice, st.availability_updated_at]);
   }
-
   async function loadState() {
     const st = await rpc("guest_state", { p_token: token });
     S.state = st;
     S.sig = signature(st);
     document.getElementById("demo-banner").hidden = !st.is_demo;
     return st;
-  }
-
-  function initDraft() {
-    const offered = new Set(S.state.slots.map((s) => s.id));
-    const activeActs = new Set(acts().map((a) => a.id));
-    const local = loadLocal();
-    const srv = S.state.response;
-    const srvTime = srv && srv.updated_at ? Date.parse(srv.updated_at) : 0;
-    let d = emptyDraft();
-    if (local && local.draft && local.draft.saved_at >= srvTime) {
-      d = { ...d, ...local.draft };
-      S.step = Math.min(local.step || 1, 2);
-      S.chosen = local.chosen || null;
-      S.idem = local.idem || null;
-    } else if (srv) {
-      d = { ...d, ...srv };
-    }
-    d.slot_ids = (d.slot_ids || []).filter((id) => offered.has(id));
-    d.activity_ids = (d.activity_ids || []).filter((id) => activeActs.has(id));
-    S.draft = d;
-  }
-
-  // ---------- Validierung ----------
-  function altErrors() {
-    const d = S.draft, e = {};
-    const any = d.alt_date || d.alt_start || d.alt_end;
-    if (!any) return e;
-    if (!d.alt_date) e.alt_date = "Bitte ein Datum angeben.";
-    if (!d.alt_start) e.alt_start = "Bitte eine Uhrzeit angeben.";
-    const now = nowLocal();
-    if (d.alt_date && d.alt_date < now.date) e.alt_date = "Das Datum liegt in der Vergangenheit.";
-    else if (d.alt_date === now.date && d.alt_start && d.alt_start <= now.time) e.alt_start = "Die Uhrzeit liegt in der Vergangenheit.";
-    if (d.alt_end && d.alt_start && d.alt_end <= d.alt_start) e.alt_end = "Das Ende muss nach dem Beginn liegen.";
-    return e;
-  }
-  const altComplete = () => Boolean(S.draft.alt_date && S.draft.alt_start) && Object.keys(altErrors()).length === 0;
-  const step1Valid = () => S.draft.slot_ids.length > 0 || altComplete();
-  function step2Valid() {
-    const concrete = S.draft.activity_ids.some((id) => (actById(id) || {}).kind === "concrete");
-    const custom = kindSelected("custom") && S.draft.custom_activity.trim() !== "";
-    return concrete || kindSelected("surprise") || custom;
   }
 
   // ---------- Rendering ----------
@@ -107,23 +154,18 @@
     const st = S.state;
     if (st.host_proposal) app.append(hostProposalCard(st.host_proposal));
     if (st.meeting) { app.append(confirmedView(st.meeting)); return; }
-    if (st.open_proposals.length && !S.wizard) { app.append(pendingView(st.open_proposals[0])); return; }
+    if (st.windows.length && !S.editing) { app.append(sentView()); return; }
     app.append(wizard());
   }
-
   function renderNotice() {
     clear(noticeEl);
     const n = S.state && S.state.notice;
-    if (n && !(S.state.meeting)) noticeEl.append(h("p", { class: "callout" }, n));
+    if (n && !S.state.meeting) noticeEl.append(h("p", { class: "callout" }, n));
   }
-
-  function errorBox() {
-    if (!S.error) return "";
-    return h("div", { class: "alert", role: "alert" }, S.error);
-  }
+  const errorBox = () => (S.error ? h("div", { class: "alert", role: "alert" }, S.error) : "");
 
   function progress() {
-    const steps = ["Zeit auswählen", "Aktivität auswählen", "Treffen festlegen"];
+    const steps = ["Zeit eintragen", "Aktivität wählen", "Absenden"];
     return h("ol", { class: "progress", "aria-label": "Fortschritt" },
       steps.map((t, i) => {
         const n = i + 1;
@@ -134,325 +176,332 @@
           n < S.step ? h("span", { class: "sr-only" }, " (erledigt)") : null);
       }));
   }
-
   function wizard() {
     const box = h("div", { class: "wizard" }, progress());
-    if (S.step === 1) box.append(step1());
-    else if (S.step === 2) box.append(step2());
-    else box.append(step3());
+    box.append(S.step === 1 ? step1() : S.step === 2 ? step2() : step3());
     return box;
   }
-
   function go(step) {
     S.step = step; S.error = ""; saveLocal(); render();
     const t = app.querySelector("h2");
-    if (t) { t.setAttribute("tabindex", "-1"); t.focus({ preventScroll: false }); }
+    if (t) { t.setAttribute("tabindex", "-1"); t.focus({ preventScroll: true }); }
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  // ----- Schritt 1 -----
+  // ----- Schritt 1: Wochenraster -----
   function step1() {
-    const sec = h("section", { "aria-labelledby": "s1h" }, h("h2", { id: "s1h" }, "Wann passt es dir?"));
-    const slots = S.state.slots;
-    if (!slots.length) {
-      sec.append(h("p", { class: "empty" }, "Gerade sind keine Termine freigegeben. Schlag gern selbst eine Zeit vor."));
-    } else {
-      sec.append(h("p", { class: "hint" }, "Du kannst mehrere Zeiten auswählen."));
-      for (const g of groupByDate(slots)) {
-        sec.append(h("fieldset", { class: "group" }, h("legend", {}, g.label),
-          g.items.map((s) => slotCard(s))));
-      }
-    }
-
-    const d = S.draft;
-    const hasAlt = Boolean(d.alt_date || d.alt_start || d.alt_end);
-    const alt = h("details", { class: "alt", open: hasAlt || !slots.length, id: "alt" },
-      h("summary", {}, "Andere Zeit vorschlagen"),
-      h("p", { class: "hint" }, `Ein eigener Termin ist ein Vorschlag – ${host()} bestätigt ihn noch.`),
-      h("div", { class: "row3" },
-        field("alt_date", "Datum", "date"),
-        field("alt_start", "Beginn", "time"),
-        field("alt_end", "Ende (optional)", "time")));
-    sec.append(alt);
-
-    sec.append(h("div", { class: "field" },
-      h("label", { for: "message" }, "Nachricht (optional)"),
-      h("textarea", { id: "message", rows: "3", maxlength: "1000", value: d.message,
-        oninput: (e) => { d.message = e.target.value; saveLocal(); } })));
-
-    sec.append(errorBox());
-    const hint = h("p", { class: "need", id: "need1", "aria-live": "polite" });
-    const next = h("button", { class: "btn primary", type: "button", id: "next1", onclick: () => { if (step1Valid()) { saveSelectionQuiet(); go(2); } } }, "Weiter");
-    sec.append(h("div", { class: "actions" }, hint, h("div", { class: "btns" }, next)));
-    queueMicrotask(updateStep1);
+    const sec = h("section", { "aria-labelledby": "s1h" },
+      h("h2", { id: "s1h" }, "Wann hast du Zeit?"),
+      h("p", { class: "hint" }, "Tippe die Stunden an, in denen du kannst. Ein Tipp auf den Tag oben markiert den ganzen Tag. Blättere mit den Pfeilen zu weiteren Wochen."));
+    sec.append(weekNav(), weekGrid(), h("div", { id: "picked" }));
+    const next = h("button", { class: "btn primary", type: "button", id: "next1", onclick: () => { if (blocks().length) go(2); } }, "Weiter");
+    const cancel = S.editing ? h("button", { class: "btn", type: "button", onclick: () => { S.editing = false; dropLocal(); fromServer(); S.step = 1; render(); } }, "Abbrechen") : null;
+    sec.append(errorBox(), h("div", { class: "actions" }, h("p", { class: "need", id: "need1", "aria-live": "polite" }), h("div", { class: "btns" }, cancel, next)));
+    queueMicrotask(updatePicked);
     return sec;
   }
 
-  function slotCard(s) {
-    const names = s.fits.map((id) => (actById(id) || {}).name).filter(Boolean);
-    const checked = S.draft.slot_ids.includes(s.id);
-    const input = h("input", { type: "checkbox", class: "sr-input", checked, onchange: (e) => {
-      const set = new Set(S.draft.slot_ids);
-      e.target.checked ? set.add(s.id) : set.delete(s.id);
-      S.draft.slot_ids = S.state.slots.map((x) => x.id).filter((id) => set.has(id));
-      S.chosen = null; S.idem = null; saveLocal(); updateStep1();
-    } });
-    return h("label", { class: "choice" }, input,
-      h("span", { class: "choice-body" },
-        h("span", { class: "title" }, fmtRange(s.start, s.end)),
-        names.length ? h("span", { class: "sub" }, "Möglich: " + names.join(", ")) : null,
-        s.note ? h("span", { class: "sub" }, s.note) : null),
-      h("span", { class: "tick", "aria-hidden": "true" }));
+  function weekNav() {
+    const days = weekDates(S.week);
+    const a = days[0], b = days[6];
+    const label = a.slice(0, 7) === b.slice(0, 7)
+      ? `${dayNum(a)}.–${dayNum(b)}. ${monthName(b)} ${b.slice(0, 4)}`
+      : `${dayNum(a)}. ${monthName(a)} – ${dayNum(b)}. ${monthName(b)} ${b.slice(0, 4)}`;
+    const count = (offset) => { const ds = weekDates(offset); return [...S.cells].filter((k) => ds.includes(parseKey(k).ds)).length; };
+    const move = (d) => { S.week += d; S.focusKey = null; render(); const el = document.getElementById(d < 0 ? "wk-prev" : "wk-next"); if (el && !el.disabled) el.focus(); else { const o = document.getElementById(d < 0 ? "wk-next" : "wk-prev"); if (o) o.focus(); } };
+    const before = S.week > 0 ? Array.from({ length: S.week }, (_, i) => count(i)).reduce((x, y) => x + y, 0) : 0;
+    const after = Array.from({ length: MAX_WEEKS - S.week - 1 }, (_, i) => count(S.week + 1 + i)).reduce((x, y) => x + y, 0);
+    return h("div", { class: "weeknav" },
+      h("button", { class: "btn small", type: "button", id: "wk-prev", disabled: S.week === 0, "aria-label": "Vorherige Woche", onclick: () => move(-1) }, "‹", before ? h("span", { class: "dot", "aria-hidden": "true" }) : null),
+      h("strong", { "aria-live": "polite" }, label),
+      h("button", { class: "btn small", type: "button", id: "wk-next", disabled: S.week >= MAX_WEEKS - 1, "aria-label": "Nächste Woche", onclick: () => move(1) }, "›", after ? h("span", { class: "dot", "aria-hidden": "true" }) : null));
   }
 
-  function field(name, label, type) {
-    const input = h("input", { id: name, type, value: S.draft[name] || "", "aria-describedby": name + "-err",
-      oninput: (e) => { S.draft[name] = e.target.value; S.touched[name] = true; S.chosen = null; S.idem = null; saveLocal(); updateStep1(); },
-      onblur: () => { S.touched[name] = true; updateStep1(); } });
-    return h("div", { class: "field" }, h("label", { for: name }, label), input,
-      h("span", { class: "field-error", id: name + "-err" }));
-  }
+  function weekGrid() {
+    const days = weekDates(S.week);
+    const today = nowLocal().date;
+    const grid = h("div", { class: "wgrid", role: "grid", "aria-label": "Wochenraster: Stunden antippen, in denen du Zeit hast" });
 
-  function updateStep1() {
-    const errs = altErrors();
-    const anyAlt = S.draft.alt_date || S.draft.alt_start || S.draft.alt_end;
-    for (const f of ["alt_date", "alt_start", "alt_end"]) {
-      const el = document.getElementById(f + "-err");
-      const inp = document.getElementById(f);
-      if (!el) continue;
-      const show = errs[f] && (S.touched[f] || (anyAlt && (S.touched.alt_date || S.touched.alt_start || S.touched.alt_end)));
-      el.textContent = show ? errs[f] : (S.errorField === f ? S.error : "");
-      if (inp) inp.setAttribute("aria-invalid", show ? "true" : "false");
+    // Kopfzeile
+    const head = h("div", { class: "wrow head", role: "row" }, h("span", { class: "wtime", role: "columnheader" }, h("span", { class: "sr-only" }, "Uhrzeit")));
+    for (const ds of days) {
+      const allPast = isPast(ds, LAST_HOUR);
+      head.append(h("button", {
+        type: "button", class: "wday" + (ds === today ? " today" : ""), role: "columnheader", disabled: allPast,
+        "aria-label": `${longDay(ds)}: ganzen Tag markieren oder entfernen`,
+        onclick: () => toggleDay(ds),
+      }, h("span", { class: "wd" }, WD_SHORT[weekday(ds)]), h("span", { class: "dn" }, String(dayNum(ds)))));
     }
+    grid.append(head);
+
+    // Fokus für die Tastatur: markierte oder erste freie Zelle
+    const allKeys = [];
+    for (let hr = FIRST_HOUR; hr <= LAST_HOUR; hr++) for (const ds of days) if (!isPast(ds, hr)) allKeys.push(key(ds, hr));
+    if (!S.focusKey || !allKeys.includes(S.focusKey)) S.focusKey = allKeys.find((k) => S.cells.has(k)) || allKeys[0] || null;
+
+    for (let hr = FIRST_HOUR; hr <= LAST_HOUR; hr++) {
+      const row = h("div", { class: "wrow", role: "row" }, h("span", { class: "wtime", role: "rowheader" }, hhmm(hr)));
+      for (const ds of days) {
+        const k = key(ds, hr);
+        const past = isPast(ds, hr);
+        row.append(h("button", {
+          type: "button", class: "wcell", role: "gridcell", "data-key": k, disabled: past,
+          "aria-pressed": S.cells.has(k) ? "true" : "false",
+          "aria-label": `${longDay(ds)}, ${hr} bis ${hr + 1} Uhr`,
+          tabindex: k === S.focusKey ? "0" : "-1",
+        }));
+      }
+      grid.append(row);
+    }
+    wireGrid(grid, days);
+    return grid;
+  }
+
+  function setCell(k, on) {
+    if (on) S.cells.add(k); else S.cells.delete(k);
+    const el = app.querySelector(`.wcell[data-key="${k}"]`);
+    if (el) el.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  function changed() { S.error = ""; saveLocal(); updatePicked(); }
+
+  function toggleDay(ds) {
+    const keys = [];
+    for (let hr = FIRST_HOUR; hr <= LAST_HOUR; hr++) if (!isPast(ds, hr)) keys.push(key(ds, hr));
+    const allOn = keys.every((k) => S.cells.has(k));
+    keys.forEach((k) => setCell(k, !allOn));
+    changed();
+  }
+
+  let painting = null, suppressClick = false;
+  const stopPainting = () => { if (painting !== null) { painting = null; changed(); } };
+  window.addEventListener("pointerup", stopPainting);
+  window.addEventListener("pointercancel", stopPainting);
+
+  function wireGrid(grid, days) {
+    // Maus/Stift: über mehrere Kästchen ziehen. Touch: antippen (Scrollen bleibt möglich).
+    grid.addEventListener("pointerdown", (e) => {
+      const cell = e.target.closest(".wcell");
+      if (!cell || cell.disabled || e.pointerType === "touch") return;
+      painting = cell.getAttribute("aria-pressed") !== "true";
+      setCell(cell.dataset.key, painting);
+      suppressClick = true;
+      e.preventDefault();
+      cell.focus();
+    });
+    grid.addEventListener("pointerover", (e) => {
+      if (painting === null) return;
+      const cell = e.target.closest(".wcell");
+      if (cell && !cell.disabled) setCell(cell.dataset.key, painting);
+    });
+    grid.addEventListener("click", (e) => {
+      const cell = e.target.closest(".wcell");
+      if (!cell || cell.disabled) return;
+      if (suppressClick) { suppressClick = false; return; }
+      setCell(cell.dataset.key, cell.getAttribute("aria-pressed") !== "true");
+      changed();
+    });
+    grid.addEventListener("focusin", (e) => {
+      const cell = e.target.closest(".wcell");
+      if (!cell) return;
+      grid.querySelectorAll('.wcell[tabindex="0"]').forEach((x) => x.setAttribute("tabindex", "-1"));
+      cell.setAttribute("tabindex", "0");
+      S.focusKey = cell.dataset.key;
+    });
+    grid.addEventListener("keydown", (e) => {
+      const cell = e.target.closest(".wcell");
+      if (!cell) return;
+      const { ds, hour } = parseKey(cell.dataset.key);
+      let col = days.indexOf(ds), row = hour;
+      const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      if (!moves[e.key]) return;
+      e.preventDefault();
+      const [dc, dr] = moves[e.key];
+      for (;;) {
+        col += dc; row += dr;
+        if (col < 0 || col > 6 || row < FIRST_HOUR || row > LAST_HOUR) return;
+        const t = grid.querySelector(`.wcell[data-key="${key(days[col], row)}"]`);
+        if (t && !t.disabled) { t.focus(); return; }
+      }
+    });
+  }
+
+  function updatePicked() {
+    const box = document.getElementById("picked");
     const btn = document.getElementById("next1");
     const need = document.getElementById("need1");
-    if (!btn) return;
-    const ok = step1Valid();
-    btn.disabled = !ok;
-    need.textContent = ok ? "" : (anyAlt ? "Bitte ergänze deinen Terminvorschlag." : "Wähle mindestens eine Zeit oder schlag eine eigene vor.");
+    if (!box) return;
+    const bs = blocks();
+    clear(box);
+    if (bs.length) {
+      box.append(h("h3", {}, bs.length === 1 ? "Deine Zeit" : `Deine Zeiten (${bs.length})`),
+        h("ul", { class: "picked" }, bs.map((b) => h("li", {},
+          h("span", {}, h("strong", {}, `${WD_SHORT[weekday(b.ds)]} ${dayNum(b.ds)}.${b.ds.slice(5, 7)}.`), " ", timeSpan(b)),
+          h("button", { class: "btn small", type: "button", "aria-label": `${longDay(b.ds)}, ${timeSpan(b)} entfernen`, onclick: () => {
+            for (let hr = b.start; hr < b.end; hr++) setCell(key(b.ds, hr), false);
+            changed();
+          } }, "Entfernen")))));
+    }
+    if (btn) btn.disabled = !bs.length;
+    if (need) need.textContent = bs.length ? "" : "Markiere mindestens eine Stunde, in der du Zeit hast.";
+    // Punkte an den Wochenpfeilen aktualisieren
+    const nav = app.querySelector(".weeknav");
+    if (nav) nav.replaceWith(weekNav());
   }
 
-  // ----- Schritt 2 -----
+  // ----- Schritt 2: Lieblingsaktivität je Zeit -----
   function step2() {
-    const sec = h("section", { "aria-labelledby": "s2h" }, h("h2", { id: "s2h" }, "Worauf hast du Lust?"),
-      h("p", { class: "hint" }, "Du kannst mehrere auswählen."));
-    const grid = h("div", { class: "cards", role: "group", "aria-labelledby": "s2h" });
-    for (const a of acts()) grid.append(activityCard(a));
-    sec.append(grid);
-
-    const custom = h("div", { class: "field", id: "custom-wrap", hidden: !kindSelected("custom") },
-      h("label", { for: "custom_activity" }, "Deine Idee"),
-      h("input", { id: "custom_activity", type: "text", maxlength: "200", value: S.draft.custom_activity,
-        placeholder: "z. B. Eislaufen", "aria-describedby": "custom-err",
-        oninput: (e) => { S.draft.custom_activity = e.target.value; S.touched.custom = true; saveLocal(); updateStep2(); },
-        onblur: () => { S.touched.custom = true; updateStep2(); } }),
-      h("span", { class: "field-error", id: "custom-err" }));
-    sec.append(custom);
+    const sec = h("section", { "aria-labelledby": "s2h" },
+      h("h2", { id: "s2h" }, "Worauf hast du am meisten Lust?"),
+      h("p", { class: "hint" }, "Wähle für jede Zeit eine Aktivität – oder lass es offen."));
+    blocks().forEach((b, i) => sec.append(blockChoiceGroup(b, i)));
     sec.append(errorBox());
-
-    const hint = h("p", { class: "need", id: "need2", "aria-live": "polite" });
     const back = h("button", { class: "btn", type: "button", onclick: () => go(1) }, "Zurück");
-    const next = h("button", { class: "btn primary", type: "button", id: "next2", onclick: submitSelection }, "Weiter");
-    sec.append(h("div", { class: "actions" }, hint, h("div", { class: "btns" }, back, next)));
-    queueMicrotask(updateStep2);
+    const next = h("button", { class: "btn primary", type: "button", id: "next2", onclick: () => { if (step2Valid()) go(3); else updateStep2(true); } }, "Weiter");
+    sec.append(h("div", { class: "actions" }, h("p", { class: "need", id: "need2", "aria-live": "polite" }), h("div", { class: "btns" }, back, next)));
+    queueMicrotask(() => updateStep2(false));
     return sec;
   }
 
-  function activityPossible(a) {
-    if (a.kind !== "concrete" || !S.draft.slot_ids.length || altComplete()) return true;
-    return S.draft.slot_ids.some((id) => { const s = slotById(id); return s && s.fits.includes(a.id); });
+  function blockChoiceGroup(b, i) {
+    const c = blockChoice(b);
+    const name = "act-" + i;
+    const mins = (b.end - b.start) * 60;
+    const options = [{ id: null, name: "Egal", icon: "🤷", kind: "none" }, ...acts()];
+    const isCustom = (actById(c.activity_id) || {}).kind === "custom";
+    const customWrap = h("div", { class: "field", hidden: !isCustom },
+      h("label", { for: name + "-custom" }, "Deine Idee"),
+      h("input", { id: name + "-custom", type: "text", maxlength: "200", value: c.custom_text || "", placeholder: "z. B. Eislaufen",
+        "aria-describedby": name + "-err",
+        oninput: (e) => { setBlockChoice(b, { ...blockChoice(b), custom_text: e.target.value }); saveLocal(); updateStep2(false); } }),
+      h("span", { class: "field-error", id: name + "-err" }));
+    return h("fieldset", { class: "group block" },
+      h("legend", {}, longDay(b.ds), h("span", { class: "sub" }, " · " + timeSpan(b))),
+      h("div", { class: "chips" }, options.map((a) => {
+        const checked = (c.activity_id || null) === a.id;
+        const tooLong = a.duration_min && a.duration_min > mins;
+        return h("label", { class: "chip" + (tooLong ? " long" : "") },
+          h("input", { type: "radio", class: "sr-input", name, checked, onchange: () => {
+            setBlockChoice(b, { activity_id: a.id, custom_text: a.kind === "custom" ? blockChoice(b).custom_text || "" : "" });
+            customWrap.hidden = a.kind !== "custom";
+            if (a.kind === "custom") setTimeout(() => customWrap.querySelector("input").focus(), 0);
+            saveLocal(); updateStep2(false);
+          } }),
+          h("span", { "aria-hidden": "true" }, a.icon || "•"), " ", a.name,
+          tooLong ? h("span", { class: "sr-only" }, ` (dauert etwa ${a.duration_min} Minuten, länger als diese Zeit)`) : null);
+      })),
+      customWrap,
+      h("p", { class: "hint small long-hint" }, longHint(c, mins)));
+  }
+  function longHint(c, mins) {
+    const a = actById(c.activity_id);
+    return a && a.duration_min && a.duration_min > mins ? `${a.name} dauert meist etwa ${a.duration_min} Min. – etwas länger als diese Zeit.` : "";
   }
 
-  function activityCard(a) {
-    const checked = S.draft.activity_ids.includes(a.id);
-    const possible = activityPossible(a);
-    const input = h("input", { type: "checkbox", class: "sr-input", checked, onchange: (e) => {
-      const set = new Set(S.draft.activity_ids);
-      e.target.checked ? set.add(a.id) : set.delete(a.id);
-      S.draft.activity_ids = acts().map((x) => x.id).filter((id) => set.has(id));
-      S.chosen = null; S.idem = null;
-      if (a.kind === "custom") {
-        document.getElementById("custom-wrap").hidden = !e.target.checked;
-        if (e.target.checked) setTimeout(() => document.getElementById("custom_activity").focus(), 0);
-      }
-      saveLocal(); updateStep2();
-    } });
-    return h("label", { class: "card" }, input,
-      h("span", { class: "icon", "aria-hidden": "true" }, a.icon || "•"),
-      h("span", { class: "card-body" },
-        h("span", { class: "title" }, a.name),
-        a.description ? h("span", { class: "sub" }, a.description) : null,
-        !possible ? h("span", { class: "sub warn" }, "Zu deinen Zeiten nicht möglich") : null),
-      h("span", { class: "tick", "aria-hidden": "true" }));
+  function missingCustom() {
+    return blocks().filter((b) => { const c = blockChoice(b); const a = actById(c.activity_id); return a && a.kind === "custom" && !(c.custom_text || "").trim(); });
   }
-
-  function updateStep2() {
-    const err = document.getElementById("custom-err");
-    const missing = kindSelected("custom") && !S.draft.custom_activity.trim();
-    if (err) err.textContent = missing && S.touched.custom ? "Bitte beschreibe kurz deine Idee." : (S.errorField === "custom_activity" ? S.error : "");
-    const btn = document.getElementById("next2");
+  const step2Valid = () => missingCustom().length === 0;
+  function updateStep2(showErrors) {
+    const bs = blocks();
+    bs.forEach((b, i) => {
+      const err = document.getElementById(`act-${i}-err`);
+      const c = blockChoice(b);
+      const a = actById(c.activity_id);
+      const miss = a && a.kind === "custom" && !(c.custom_text || "").trim();
+      if (err && (showErrors || !miss)) err.textContent = miss ? "Bitte beschreibe kurz deine Idee." : "";
+      const hint = err && err.closest("fieldset").querySelector(".long-hint");
+      if (hint) hint.textContent = longHint(c, (b.end - b.start) * 60);
+    });
     const need = document.getElementById("need2");
-    if (!btn) return;
-    const ok = step2Valid() && !S.busy;
-    btn.disabled = !ok;
-    need.textContent = step2Valid() ? "" : (missing ? "Bitte beschreibe deine Idee oder wähle eine Aktivität." : "Wähle mindestens eine Aktivität.");
+    if (need) need.textContent = step2Valid() ? "" : "Bitte beschreibe deine eigene Idee oder wähle etwas anderes.";
   }
 
-  function selectionArgs() {
-    const d = S.draft;
-    return {
-      p_token: token, p_slot_ids: d.slot_ids, p_activity_ids: d.activity_ids,
-      p_custom_activity: kindSelected("custom") ? d.custom_activity : "", p_message: d.message,
-      p_alt_date: d.alt_date || "", p_alt_start: d.alt_start || "", p_alt_end: d.alt_end || "",
-    };
+  // ----- Schritt 3: Zusammenfassung + Senden -----
+  function choiceLabel(c) {
+    const a = actById(c.activity_id);
+    if (!a) return "egal";
+    return a.kind === "custom" ? `${a.icon || "✏️"} ${(c.custom_text || "").trim()}` : `${a.icon ? a.icon + " " : ""}${a.name}`;
   }
-
-  // Zwischenspeichern nach Schritt 1 (still, Fehler unkritisch).
-  function saveSelectionQuiet() {
-    if (!step2Valid()) return; // unvollständige Aktivitäten noch nicht senden
-    rpc("guest_save_selection", selectionArgs()).catch(() => {});
-  }
-
-  async function submitSelection() {
-    if (!step2Valid() || S.busy) return;
-    S.busy = true; S.error = ""; S.errorField = "";
-    const btn = document.getElementById("next2");
-    if (btn) { btn.disabled = true; btn.textContent = "Suche passende Vorschläge …"; }
-    try {
-      const res = await rpc("guest_save_selection", selectionArgs());
-      S.result = res.result;
-      S.draft.slot_ids = res.response.slot_ids;
-      S.removedSlots = res.removed_slots;
-      if (S.chosen && !S.result.options.some((o) => o.id === S.chosen)) { S.chosen = null; S.idem = null; }
-      S.busy = false;
-      go(3);
-    } catch (e) {
-      S.busy = false;
-      S.error = e.message; S.errorField = e.field || "";
-      if (e.code === "invalid_link") return fatal(e.message);
-      if (["alt_date", "alt_start", "alt_end"].includes(S.errorField)) { S.step = 1; }
-      render();
-    }
-  }
-
-  // ----- Schritt 3 -----
   function step3() {
-    const sec = h("section", { "aria-labelledby": "s3h" }, h("h2", { id: "s3h" }, "Passende Vorschläge"));
-    const r = S.result || { options: [], reasons: [] };
-    if (S.removedSlots) sec.append(h("p", { class: "callout" }, "Ein gewählter Termin ist nicht mehr verfügbar und wurde entfernt."));
-
-    if (!r.options.length) {
-      sec.append(h("div", { class: "empty" },
-        h("p", {}, "Leider passt nichts zusammen."),
-        reasonsList(r.reasons),
-        h("p", {}, "Ändere deine Auswahl oder schlag selbst etwas vor.")));
-      sec.append(errorBox());
-      sec.append(h("div", { class: "btns wrapbtns" },
-        h("button", { class: "btn", type: "button", onclick: () => go(1) }, "Zeiten ändern"),
-        h("button", { class: "btn", type: "button", onclick: () => go(2) }, "Aktivitäten ändern"),
-        h("button", { class: "btn primary", type: "button", onclick: () => { go(1); const a = document.getElementById("alt"); if (a) { a.open = true; document.getElementById("alt_date").focus(); } } }, "Eigenen Vorschlag machen")));
-      return sec;
-    }
-
-    sec.append(h("p", { class: "hint" }, "Wähle genau eine Möglichkeit."));
-    for (const g of groupByDate(r.options)) {
-      sec.append(h("fieldset", { class: "group" }, h("legend", {}, g.label), g.items.map(optionCard)));
-    }
-    if (r.reasons && r.reasons.length) {
-      sec.append(h("details", { class: "why" }, h("summary", {}, "Warum fehlen manche Zeiten?"), reasonsList(r.reasons)));
-    }
-
-    const opt = r.options.find((o) => o.id === S.chosen);
-    if (opt) sec.append(summary(opt));
-    sec.append(errorBox());
+    const bs = blocks();
+    const sec = h("section", { "aria-labelledby": "s3h" },
+      h("h2", { id: "s3h" }, "Alles richtig?"),
+      h("ul", { class: "summary-list" }, bs.map((b) => h("li", {},
+        h("span", { class: "title" }, longDay(b.ds)),
+        h("span", { class: "sub" }, `${timeSpan(b)} · ${choiceLabel(blockChoice(b))}`)))),
+      h("div", { class: "field" },
+        h("label", { for: "message" }, `Nachricht an ${host()} (optional)`),
+        h("textarea", { id: "message", rows: "3", maxlength: "1000", value: S.message,
+          oninput: (e) => { S.message = e.target.value; saveLocal(); } })),
+      h("p", { class: "hint" }, `${host()} sucht daraus einen Termin aus. Du siehst ihn dann hier auf dieser Seite und kannst ihn in deinen Kalender übernehmen.`),
+      errorBox());
     const back = h("button", { class: "btn", type: "button", onclick: () => go(2) }, "Zurück");
-    const label = opt && opt.kind === "proposal" ? "Vorschlag senden" : "Treffen festlegen";
-    const submit = h("button", { class: "btn primary", type: "button", id: "submit", disabled: !opt || S.busy, onclick: finalize },
-      S.busy ? "Wird gespeichert …" : label);
-    sec.append(h("div", { class: "actions" },
-      h("p", { class: "need", "aria-live": "polite" }, opt ? "" : "Wähle eine Möglichkeit aus."),
-      h("div", { class: "btns" }, back, submit)));
+    const send = h("button", { class: "btn primary", type: "button", id: "send", disabled: S.busy, onclick: submit },
+      S.busy ? "Wird gesendet …" : `An ${host()} senden`);
+    sec.append(h("div", { class: "actions" }, h("div", { class: "btns" }, back, send)));
     return sec;
   }
 
-  function reasonsList(reasons) {
-    if (!reasons || !reasons.length) return null;
-    return h("ul", { class: "reasons" }, reasons.map((x) =>
-      h("li", {}, h("strong", {}, `${fmtDateShort(x.start)}, ${fmtRange(x.start, x.end)}: `), x.texts.join(" "))));
-  }
-
-  function optionCard(o) {
-    const input = h("input", { type: "radio", name: "option", class: "sr-input", checked: S.chosen === o.id, onchange: () => {
-      if (S.chosen !== o.id) { S.chosen = o.id; S.idem = newKey(); }
-      S.error = ""; saveLocal(); render();
-      const el = document.querySelector(`input[name=option]:checked`); if (el) el.focus();
-    } });
-    return h("label", { class: "choice option" + (o.kind === "proposal" ? " proposal" : "") }, input,
-      h("span", { class: "icon", "aria-hidden": "true" }, o.icon || "•"),
-      h("span", { class: "choice-body" },
-        h("span", { class: "title" }, o.activity_name),
-        h("span", { class: "sub" }, fmtRange(o.start, o.end) + (o.duration_min && o.kind === "fixed" ? ` · ${o.duration_min} Min.` : "")),
-        h("span", { class: "sub" }, o.location ? "Treffpunkt: " + o.location : "Treffpunkt stimmen wir noch ab"),
-        h("span", { class: "badges" },
-          o.surprise ? h("span", { class: "badge" }, "🎲 Überraschung") : null,
-          o.kind === "proposal" ? h("span", { class: "badge muted" }, `Vorschlag – ${host()} bestätigt noch`) : null)),
-      h("span", { class: "tick", "aria-hidden": "true" }));
-  }
-
-  function summary(o) {
-    const rows = [
-      ["Datum", fmtDate(o.start)],
-      ["Zeit", fmtRange(o.start, o.end) + (o.duration_min && o.kind === "fixed" ? ` (${o.duration_min} Min.)` : "")],
-      ["Aktivität", o.activity_name],
-      ["Treffpunkt", o.location || "stimmen wir noch ab"],
-    ];
-    if (S.draft.message.trim()) rows.push(["Nachricht", S.draft.message.trim()]);
-    return h("div", { class: "summary" },
-      h("h3", {}, "Zusammenfassung"),
-      h("dl", {}, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
-      h("p", { class: "hint" }, o.kind === "fixed"
-        ? `Mit „Treffen festlegen“ sagst du für ${fmtTime(o.start)}–${fmtTime(o.end)} Uhr fest zu.`
-        : `${host()} hat das noch nicht bestätigt. Du bekommst die Antwort hier auf dieser Seite.`));
-  }
-
-  async function finalize() {
-    const opt = S.result && S.result.options.find((o) => o.id === S.chosen);
-    if (!opt || S.busy) return;
-    if (!S.idem) S.idem = newKey();
-    S.busy = true; S.error = ""; saveLocal(); render();
+  async function submit() {
+    if (S.busy) return;
+    dropPastCells();
+    const bs = blocks();
+    if (!bs.length) { S.error = "Deine markierten Zeiten liegen inzwischen in der Vergangenheit. Bitte wähle neue."; go(1); return; }
+    S.busy = true; S.error = ""; render();
+    const windows = bs.map((b) => {
+      const c = blockChoice(b);
+      const a = actById(c.activity_id);
+      return { date: b.ds, start: hhmm(b.start), end: hhmm(b.end), activity_id: a ? a.id : null,
+        custom_text: a && a.kind === "custom" ? (c.custom_text || "").trim() : "" };
+    });
     try {
-      if (opt.kind === "fixed") {
-        await rpc("guest_finalize", { p_token: token, p_option_id: opt.id, p_expected_start: opt.start, p_expected_end: opt.end, p_idempotency_key: S.idem });
-      } else {
-        await rpc("guest_propose", { p_token: token, p_option_id: opt.id, p_idempotency_key: S.idem });
-      }
-      // Erst nach erfolgreicher Speicherung: Stand neu laden und Bestätigung zeigen.
+      await rpc("guest_save_availability", { p_token: token, p_windows: windows, p_message: S.message });
       dropLocal();
-      S.chosen = null; S.idem = null; S.wizard = false; S.step = 1; S.result = null;
-      S.busy = false;
+      S.busy = false; S.editing = false; S.step = 1;
       await loadState();
       render();
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
       S.busy = false;
       if (e.code === "invalid_link") return fatal(e.message);
-      if (e.code === "network") {
-        S.error = e.message; // Schlüssel bleibt -> sichere Wiederholung
-      } else if (e.code === "unavailable" || e.code === "changed") {
-        S.error = e.message; S.chosen = null; S.idem = null;
-        try { S.result = await rpc("guest_options", { p_token: token }); } catch (e2) { /* Anzeige bleibt */ }
-      } else if (e.code === "already_confirmed") {
-        await loadState().catch(() => {});
-      } else {
-        S.error = e.message;
-      }
-      saveLocal(); render();
+      S.error = e.message;
+      if (e.code === "already_confirmed") { await loadState().catch(() => {}); S.editing = false; }
+      if (["past", "overlap", "too_far", "invalid_time", "no_windows"].includes(e.code)) S.step = 1;
+      if (["custom_empty", "activity_unavailable"].includes(e.code)) S.step = 2;
+      if (e.code === "activity_unavailable") await loadState().catch(() => {});
+      render();
     }
   }
 
   // ----- Status-Ansichten -----
   function details(rows) {
     return h("dl", { class: "details" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  }
+
+  function sentView() {
+    const st = S.state;
+    const upcoming = st.windows.filter((w) => !w.past);
+    const box = h("section", { class: "status pending", "aria-labelledby": "sent-h" },
+      h("h2", { id: "sent-h" }, `Deine Zeiten sind bei ${host()} angekommen.`),
+      h("p", {}, `${host()} sucht daraus einen Termin aus. Sobald der Termin feststeht, siehst du ihn hier.`));
+    if (upcoming.length) {
+      box.append(h("ul", { class: "summary-list" }, upcoming.map((w) => h("li", {},
+        h("span", { class: "title" }, fmtDateShort(w.start)),
+        h("span", { class: "sub" }, `${w.local_start}–${w.local_end} Uhr · ${w.activity_kind === "custom" ? "✏️ " + w.custom_text : w.activity_name ? (w.icon ? w.icon + " " : "") + w.activity_name : "egal"}`)))));
+    } else {
+      box.append(h("p", { class: "callout" }, "Alle deine Zeiten liegen inzwischen in der Vergangenheit. Trag gern neue ein."));
+    }
+    if (st.message) box.append(details([["Deine Nachricht", st.message]]));
+    box.append(h("div", { class: "btns" }, h("button", { class: "btn" + (upcoming.length ? "" : " primary"), type: "button", onclick: () => {
+      S.editing = true; fromServer(); dropPastCells(); S.week = 0; initWeekFromCells(); go(1);
+    } }, upcoming.length ? "Zeiten ändern" : "Neue Zeiten eintragen")));
+    return box;
+  }
+  function initWeekFromCells() {
+    const first = blocks()[0];
+    if (!first) return;
+    const diff = Math.round((dObj(mondayOf(first.ds)) - dObj(mondayOf(nowLocal().date))) / (7 * 864e5));
+    S.week = Math.max(0, Math.min(MAX_WEEKS - 1, diff));
   }
 
   function confirmedView(m) {
@@ -488,19 +537,6 @@
     box.append(h("div", { class: "btns" }, btn),
       h("p", { class: "hint" }, "Der Kalendereintrag wird einmalig importiert und nicht automatisch aktualisiert."));
     return box;
-  }
-
-  function pendingView(p) {
-    return h("section", { class: "status pending", "aria-labelledby": "pend-h" },
-      h("h2", { id: "pend-h" }, `Dein Vorschlag ist angekommen. ${host()} bestätigt ihn noch.`),
-      details([
-        ["Datum", fmtDate(p.start)],
-        ["Zeit", fmtRange(p.start, p.end)],
-        ["Aktivität", p.activity_name],
-        p.message ? ["Deine Nachricht", p.message] : null,
-      ]),
-      h("p", { class: "hint" }, "Sobald es eine Antwort gibt, siehst du sie hier. Ein Kalendereintrag folgt nach der Bestätigung."),
-      h("div", { class: "btns" }, h("button", { class: "btn", type: "button", onclick: () => { S.wizard = true; go(1); } }, "Andere Auswahl treffen")));
   }
 
   function hostProposalCard(p) {
@@ -561,9 +597,9 @@
     try {
       const before = S.sig;
       const st = await loadState();
-      const inWizard = !st.meeting && (!st.open_proposals.length || S.wizard) && !st.host_proposal;
-      if (S.sig !== before && (!inWizard || st.meeting)) render();
-      else if (S.sig !== before) renderNotice();
+      if (S.sig === before) return;
+      const inWizard = !st.meeting && !st.host_proposal && (S.editing || !st.windows.length);
+      if (!inWizard) render(); else renderNotice();
     } catch (e) {
       if (e.code === "invalid_link") fatal(e.message);
     }

@@ -1,264 +1,194 @@
-"""Terminlogik, Statuswechsel, Rechte und parallele Abschlüsse."""
+"""Freie Zeiten von Lara, Bestätigung durch Moritz, Statuswechsel, Rechte, Parallelität.
+
+Feste "Jetzt"-Zeit in allen Tests: 29.11.2026, 12:00 UTC (13:00 Uhr Berlin).
+"""
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 
 import psycopg
 import pytest
 
-# Winterzeit (UTC+1): 05.12.2026 17:00–19:00 Berlin = 16:00–18:00 UTC
-W_START, W_END = "2026-12-05 16:00:00+00", "2026-12-05 18:00:00+00"
+# Winterzeit (UTC+1): 05.12.2026 17:00–20:00 Berlin = 16:00–19:00 UTC
+W = ("2026-12-05", "17:00", "20:00")
+W_START_UTC = "2026-12-05T16:00:00Z"
 # Sommerzeit (UTC+2): 12.06.2027 17:00–20:00 Berlin = 15:00–18:00 UTC
-S_START, S_END = "2027-06-12 15:00:00+00", "2027-06-12 18:00:00+00"
+S = ("2027-06-12", "17:00", "20:00")
 
 
 def err(excinfo):
     return excinfo.value.diag.message_primary, excinfo.value.diag.message_hint
 
 
-def options(res):
-    return res["result"]["options"]
-
-
-# ---------------------------------------------------------------- Kombinationen
-def test_only_fitting_and_allowed_combinations(H):
-    H.set_duration("Minigolf", 90)
-    H.set_duration("Kino", 150)
-    H.set_duration("Spaziergang", 60)
-    s1 = H.slot(W_START, W_END, ["Minigolf", "Kino", "Spaziergang"])   # 120 Min.
-    s2 = H.slot("2026-12-06 10:00+00", "2026-12-06 14:00+00", ["Spaziergang"])
-    _, tok = H.invitation()
-    res = H.select(tok, slots=[s1, s2], acts=["Minigolf", "Kino", "Spaziergang"])
-    ids = {o["id"] for o in options(res)}
-    mg, ki, sp = H.act("Minigolf"), H.act("Kino"), H.act("Spaziergang")
-    assert ids == {f"f:{s1}:{mg}", f"f:{s1}:{sp}", f"f:{s2}:{sp}"}
-    # Kino (150 Min.) passt nicht ins 120-Minuten-Fenster; Minigolf ist an s2 nicht freigegeben.
-    mini = next(o for o in options(res) if o["id"] == f"f:{s1}:{mg}")
-    assert mini["start"] == "2026-12-05T16:00:00Z" and mini["end"] == "2026-12-05T17:30:00Z"
-    assert all(o["kind"] == "fixed" for o in options(res))
-    assert f"f:{s1}:{ki}" not in ids
-
-
-def test_too_long_activity_rejected_server_side(H):
-    H.set_duration("Kino", 150)
-    s1 = H.slot(W_START, W_END, ["Kino"])
-    _, tok = H.invitation()
-    res = H.select(tok, slots=[s1], acts=["Kino"])
-    assert options(res) == []
-    assert "dauert 150 Min." in res["result"]["reasons"][0]["texts"][0]
-    forged = {"id": f"f:{s1}:{H.act('Kino')}", "start": "2026-12-05T16:00:00Z", "end": "2026-12-05T18:30:00Z"}
+def raises(H, sql, *args):
     with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.finalize(tok, forged)
-    assert err(e)[0] == "unavailable"
-    assert H.one("select count(*) from meetings") == 0
+        H.one(sql, *args)
+    return err(e)
 
 
-def test_exact_fit_is_allowed(H):
-    H.set_duration("Café & Lernen", 120)
-    s1 = H.slot(W_START, W_END, ["Café & Lernen"])
+# ---------------------------------------------------------------- Laras Zeiten
+def test_save_windows_with_favourite_activity(H):
     _, tok = H.invitation()
-    assert len(options(H.select(tok, slots=[s1], acts=["Café & Lernen"]))) == 1
+    res = H.save(tok, [(*W, "Minigolf"), ("2026-12-06", "10:00", "13:00"),
+                       ("2026-12-07", "18:00", "24:00", "Eigener Vorschlag", "Eislaufen")],
+                 message="Freu mich")
+    ws = res["windows"]
+    assert len(ws) == 3
+    assert (ws[0]["start"], ws[0]["end"]) == (W_START_UTC, "2026-12-05T19:00:00Z")
+    assert (ws[0]["local_start"], ws[0]["local_end"], ws[0]["activity_name"]) == ("17:00", "20:00", "Minigolf")
+    assert ws[1]["activity_id"] is None
+    assert ws[2]["custom_text"] == "Eislaufen" and ws[2]["local_end"] == "24:00"
+    assert ws[2]["end"] == "2026-12-07T23:00:00Z"
+    st = H.one("select guest_state(%s)", tok)   # neu laden / zweites Gerät
+    assert [w["id"] for w in st["windows"]] == [w["id"] for w in ws]
+    assert st["message"] == "Freu mich" and st["availability_updated_at"]
 
 
-def test_past_and_inactive_slots_not_offered(H):
-    past = H.slot("2026-11-28 10:00+00", "2026-11-28 12:00+00", ["Spaziergang"])
-    off = H.slot(W_START, W_END, ["Spaziergang"], active=False)
-    ok = H.slot("2026-12-07 10:00+00", "2026-12-07 12:00+00", ["Spaziergang"])
+def test_saving_replaces_previous_windows(H):
     _, tok = H.invitation()
+    H.save(tok, [W, ("2026-12-06", "10:00", "13:00")])
+    H.save(tok, [("2026-12-08", "15:00", "18:00", "Kino")])
     st = H.one("select guest_state(%s)", tok)
-    assert [s["id"] for s in st["slots"]] == [ok]
-    res = H.select(tok, slots=[past, off, ok], acts=["Spaziergang"])
-    assert res["removed_slots"] == 2
-    assert res["response"]["slot_ids"] == [ok]
+    assert [(w["local_date"], w["activity_name"]) for w in st["windows"]] == [("2026-12-08", "Kino")]
 
 
-def test_seasonal_activity_only_where_explicitly_allowed(H):
-    s1 = H.slot(W_START, W_END, ["Spaziergang"])
-    s2 = H.slot("2026-12-12 14:00+00", "2026-12-12 18:00+00", ["Weihnachtsmarkt"])
+def test_custom_idea_requires_text_and_is_dropped_otherwise(H):
     _, tok = H.invitation()
-    res = H.select(tok, slots=[s1, s2], acts=["Weihnachtsmarkt"])
-    assert {o["slot_id"] for o in options(res)} == {s2}
+    code, _ = raises(H, "select guest_save_availability(%s, %s::jsonb, '')", tok,
+                     json.dumps([{"date": W[0], "start": W[1], "end": W[2],
+                                  "activity_id": H.act("Eigener Vorschlag"), "custom_text": "  "}]))
+    assert code == "custom_empty"
+    res = H.save(tok, [(*W, "Minigolf", "wird ignoriert")])
+    assert res["windows"][0]["custom_text"] == ""
 
 
-def test_no_duplicate_options(H):
-    a = H.slot(W_START, W_END, ["Spaziergang"])
-    b = H.slot(W_START, W_END, ["Spaziergang"])  # identischer Termin doppelt angelegt
+def test_window_validation(H):
     _, tok = H.invitation()
-    res = H.select(tok, slots=[a, b], acts=["Spaziergang", "Überrasch mich"])
-    keys = [(o["start"], o["end"], o["activity_id"]) for o in options(res)]
-    assert len(keys) == len(set(keys)) == 1
-
-
-# ---------------------------------------------------------------- Überraschung
-def test_surprise_from_all_concrete_and_stable(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf", "Spaziergang", "Kino"])
-    _, tok = H.invitation()
-    res = H.select(tok, slots=[s1], acts=["Überrasch mich"])
-    opts = options(res)
-    assert len(opts) == 1 and opts[0]["surprise"] is True
-    assert opts[0]["activity_id"] in (H.act("Minigolf"), H.act("Spaziergang"))  # Kino passt nicht (150 > 120)
-    first = opts[0]["activity_id"]
-    for _ in range(10):  # Neuladen / Zurückgehen
-        assert H.one("select guest_options(%s)", tok)["options"][0]["activity_id"] == first
-        assert options(H.select(tok, slots=[s1], acts=["Überrasch mich"]))[0]["activity_id"] == first
-    # Bestätigen genau dieser Überraschung funktioniert
-    m = H.finalize(tok, opts[0])
-    assert m["meeting"]["activity_id"] == first
-
-
-def test_surprise_restricted_to_selected_concrete(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf", "Spaziergang", "Café & Lernen"])
-    _, tok = H.invitation()
-    for _ in range(5):
-        H.conn.execute("update responses set surprise_picks = '{}'")
-        res = H.select(tok, slots=[s1], acts=["Spaziergang", "Überrasch mich"])
-        opts = options(res)
-        assert [o["activity_id"] for o in opts] == [H.act("Spaziergang")]
-        assert opts[0]["surprise"] is True
-
-
-def test_surprise_without_fitting_activity_explains(H):
-    H.set_duration("Minigolf", 90)
-    s1 = H.slot("2026-12-05 16:00+00", "2026-12-05 16:30+00", ["Minigolf"])
-    _, tok = H.invitation()
-    res = H.select(tok, slots=[s1], acts=["Überrasch mich"])
-    assert options(res) == []
-    assert any("Überrasch mich" in t for t in res["result"]["reasons"][0]["texts"])
-
-
-# ---------------------------------------------------------------- Eigene Vorschläge
-def test_custom_idea_requires_text(H):
-    s1 = H.slot(W_START, W_END, ["Spaziergang"])
-    _, tok = H.invitation()
-    with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.select(tok, slots=[s1], acts=["Eigener Vorschlag"], custom="   ")
-    assert err(e)[0] == "custom_empty"
-
-
-def test_custom_idea_becomes_open_proposal_not_meeting(H):
-    s1 = H.slot(W_START, W_END, ["Spaziergang"])
-    _, tok = H.invitation()
-    res = H.select(tok, slots=[s1], acts=["Eigener Vorschlag"], custom="Eislaufen", message="Hätte Lust!")
-    opt = options(res)[0]
-    assert opt["kind"] == "proposal" and opt["activity_name"] == "Eislaufen"
-    with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.finalize(tok, opt)
-    assert err(e)[0] == "not_fixed"
-    key = uuid.uuid4().hex
-    r1 = H.one("select guest_propose(%s, %s, %s)", tok, opt["id"], key)
-    r2 = H.one("select guest_propose(%s, %s, %s)", tok, opt["id"], key)  # Wiederholung
-    assert r1["proposal"]["id"] == r2["proposal"]["id"] and r2["repeated"]
-    assert H.one("select count(*) from proposals where status = 'open'") == 1
-    assert H.one("select count(*) from meetings") == 0
-    assert H.one("select count(*) from notifications where kind = 'proposal_sent'") == 1
-    st = H.one("select guest_state(%s)", tok)
-    assert st["meeting"] is None and len(st["open_proposals"]) == 1
-
-
-def test_alternative_time_only_as_proposal(H):
-    _, tok = H.invitation()  # keine Termine freigegeben
-    st = H.one("select guest_state(%s)", tok)
-    assert st["slots"] == []
-    res = H.select(tok, acts=["Spaziergang"], alt=("2026-12-20", "15:00", "17:00"))
-    opts = options(res)
-    assert len(opts) == 1 and opts[0]["kind"] == "proposal"
-    assert opts[0]["start"] == "2026-12-20T14:00:00Z" and opts[0]["end"] == "2026-12-20T16:00:00Z"
-
-
-def test_alternative_time_validation(H):
-    _, tok = H.invitation()
-    for alt, code in [(("2026-12-20", "", ""), "alt_incomplete"),
-                      (("2026-11-01", "10:00", ""), "alt_past"),
-                      (("2026-12-20", "15:00", "14:00"), "alt_end"),
-                      (("2027-03-28", "02:30", ""), "invalid_time")]:  # Zeitumstellung: gibt es nicht
+    cases = [
+        ([("2026-11-29", "10:00", "12:00")], "past"),             # heute, schon vorbei
+        ([("2026-12-05", "18:00", "17:00")], "invalid"),          # Ende vor Beginn
+        ([("2026-12-05", "17:00", "17:00")], "invalid"),
+        ([("2028-01-01", "10:00", "12:00")], "too_far"),
+        ([("2026-02-30", "10:00", "12:00")], "invalid_date"),
+        ([("2026-12-05", "7:00", "12:00")], "invalid_time"),
+        ([("2027-03-28", "02:00", "04:00")], "invalid_time"),     # gibt es wegen Sommerzeit nicht
+        ([W, ("2026-12-05", "19:00", "21:00")], "overlap"),
+        ([], "no_windows"),
+    ]
+    for windows, expected in cases:
         with pytest.raises(psycopg.errors.RaiseException) as e:
-            H.select(tok, acts=["Spaziergang"], alt=alt)
-        assert err(e)[0] == code, alt
+            H.save(tok, windows)
+        assert err(e)[0] == expected, (windows, err(e))
+    # Fehler lassen den gespeicherten Stand unverändert.
+    H.save(tok, [W])
+    with pytest.raises(psycopg.errors.RaiseException):
+        H.save(tok, [W, ("2026-12-05", "19:00", "21:00")])
+    assert len(H.one("select guest_state(%s)", tok)["windows"]) == 1
+    # Aneinandergrenzende Zeiten sind erlaubt.
+    assert len(H.save(tok, [W, ("2026-12-05", "20:00", "22:00")])["windows"]) == 2
 
 
-# ---------------------------------------------------------------- Festlegen
-def test_finalize_creates_exactly_one_meeting_and_notification(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf"])
-    inv, tok = H.invitation()
-    opt = options(H.select(tok, slots=[s1], acts=["Minigolf"], message="Freu mich"))[0]
-    key = uuid.uuid4().hex
-    r1 = H.finalize(tok, opt, key)
-    r2 = H.finalize(tok, opt, key)  # Doppelklick / Retry nach Netzwerkfehler
-    assert r1["meeting"]["id"] == r2["meeting"]["id"] and r2["repeated"]
-    assert H.one("select count(*) from meetings where status = 'confirmed'") == 1
-    assert H.one("select count(*) from notifications") == 1
-    n = H.q("select email_status, title from notifications")[0]
-    assert n[0] == "not_configured"
-    st = H.one("select guest_state(%s)", tok)  # neu laden / zweites Gerät
-    assert st["meeting"]["id"] == r1["meeting"]["id"]
-    assert st["meeting"]["start"] == "2026-12-05T16:00:00Z"
-    assert st["meeting"]["message"] == "Freu mich"
-
-
-def test_second_different_finalize_rejected(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf", "Spaziergang"])
+def test_inactive_activity_rejected(H):
     _, tok = H.invitation()
-    opts = options(H.select(tok, slots=[s1], acts=["Minigolf", "Spaziergang"]))
-    H.finalize(tok, opts[0])
+    H.conn.execute("update activities set active = false where name = 'Kino'")
     with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.finalize(tok, opts[1])
+        H.save(tok, [(*W, "Kino")])
+    assert err(e)[0] == "activity_unavailable"
+    assert "Kino" not in [a["name"] for a in H.one("select guest_state(%s)", tok)["activities"]]
+
+
+def test_save_creates_notification_for_moritz(H):
+    _, tok = H.invitation()
+    H.save(tok, [(*W, "Minigolf")], message="Bis bald")
+    H.save(tok, [(*W, "Spaziergang")])
+    rows = H.q("select kind, title, body, email_status from notifications order by id")
+    assert [r[0] for r in rows] == ["availability", "availability"]
+    assert "eingetragen" in rows[0][1] and "geändert" in rows[1][1]
+    assert "05.12. 17:00–20:00 Uhr (Minigolf)" in rows[0][2] and "Bis bald" in rows[0][2]
+    assert rows[0][3] == "not_configured"
+
+
+def test_summer_and_winter_time(H):
+    _, tok = H.invitation()
+    ws = H.save(tok, [W, S])["windows"]
+    assert ws[0]["start"] == "2026-12-05T16:00:00Z" and ws[1]["start"] == "2027-06-12T15:00:00Z"
+    assert (ws[0]["local_start"], ws[1]["local_start"]) == ("17:00", "17:00")
+    H.admin()
+    m = H.confirm(ws[1]["id"], "2027-06-12", "17:30", "19:00")["meeting"]
+    assert (m["start"], m["end"]) == ("2027-06-12T15:30:00Z", "2027-06-12T17:00:00Z")
+
+
+# ---------------------------------------------------------------- Bestätigen durch Moritz
+def test_confirm_window_creates_meeting(H):
+    _, tok = H.invitation()
+    H.save(tok, [(*W, "Minigolf")], message="Freu mich")
+    H.admin()
+    wid = H.window_id(W_START_UTC)
+    m = H.confirm(wid, "2026-12-05", "17:00", "18:30", "Minigolf", "Minigolfanlage")["meeting"]
+    assert (m["start"], m["end"], m["location"], m["message"]) == (
+        W_START_UTC, "2026-12-05T17:30:00Z", "Minigolfanlage", "Freu mich")
+    st = H.one("select guest_state(%s)", tok)
+    assert st["meeting"]["id"] == m["id"] and st["meeting"]["activity_name"] == "Minigolf"
+    # Danach kann Lara ihre Zeiten nicht mehr ändern.
+    with pytest.raises(psycopg.errors.RaiseException) as e:
+        H.save(tok, [W])
     assert err(e)[0] == "already_confirmed"
-    # gleiche Wahl aus zweitem Tab -> derselbe Termin, kein Fehler
-    again = H.finalize(tok, opts[0])
-    assert again["repeated"]
+
+
+def test_confirm_must_stay_inside_window(H):
+    _, tok = H.invitation()
+    H.save(tok, [W])
+    H.admin()
+    wid = H.window_id(W_START_UTC)
+    for start, end in [("16:30", "18:00"), ("19:00", "20:30")]:
+        code, hint = raises(H, "select admin_confirm_window(%s, '2026-12-05', %s, %s, null, 'Kino', '')", wid, start, end)
+        assert code == "outside" and "17:00–20:00" in hint
+    code, _ = raises(H, "select admin_confirm_window(%s, '2026-12-05', '17:00', '18:00', null, '  ', '')", wid)
+    assert code == "invalid"
+    assert H.one("select count(*) from meetings") == 0
+
+
+def test_second_confirm_rejected(H):
+    _, tok = H.invitation()
+    H.save(tok, [W, ("2026-12-06", "10:00", "13:00")])
+    H.admin()
+    H.confirm(H.window_id(W_START_UTC), "2026-12-05", "17:00", "18:00")
+    code, _ = raises(H, "select admin_confirm_window(%s, '2026-12-06', '10:00', '11:00', null, 'Kino', '')",
+                     H.window_id("2026-12-06T09:00:00Z"))
+    assert code == "already_confirmed"
     assert H.one("select count(*) from meetings") == 1
 
 
-def test_slot_deactivated_during_selection(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf"])
+def test_confirm_replaced_window_fails_cleanly(H):
     _, tok = H.invitation()
-    opt = options(H.select(tok, slots=[s1], acts=["Minigolf"]))[0]
-    H.conn.execute("update slots set active = false where id = %s", (s1,))
-    with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.finalize(tok, opt)
-    code, hint = err(e)
-    assert code == "unavailable" and "nicht mehr verfügbar" in hint
-    assert H.one("select count(*) from meetings") == 0
+    H.save(tok, [W])
+    old = H.window_id(W_START_UTC)
+    H.save(tok, [W])   # Lara speichert erneut -> neue Fenster-IDs
+    H.admin()
+    code, _ = raises(H, "select admin_confirm_window(%s, '2026-12-05', '17:00', '18:00', null, 'Kino', '')", old)
+    assert code == "window_gone"
 
 
-def test_slot_times_changed_during_selection(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf"])
+def test_concurrent_confirm_creates_at_most_one_meeting(H):
     _, tok = H.invitation()
-    opt = options(H.select(tok, slots=[s1], acts=["Minigolf"]))[0]
-    H.conn.execute("update slots set start_at = start_at + interval '15 min' where id = %s", (s1,))
-    with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.finalize(tok, opt)
-    assert err(e)[0] == "changed"
-
-
-def test_activity_edit_does_not_change_confirmed_meeting(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf"])
-    _, tok = H.invitation()
-    H.conn.execute("update activities set location = 'Minigolfanlage A' where name = 'Minigolf'")
-    opt = options(H.select(tok, slots=[s1], acts=["Minigolf"]))[0]
-    m = H.finalize(tok, opt)["meeting"]
-    H.conn.execute("update activities set name = 'Minigolf XL', duration_min = 30, location = 'B' where name = 'Minigolf'")
-    st = H.one("select guest_state(%s)", tok)["meeting"]
-    assert (st["activity_name"], st["location"], st["end"], st["sequence"]) == ("Minigolf", "Minigolfanlage A", m["end"], 0)
-
-
-def test_concurrent_finalize_creates_at_most_one_meeting(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf", "Spaziergang"])
-    _, tok = H.invitation()
-    opts = options(H.select(tok, slots=[s1], acts=["Minigolf", "Spaziergang"]))
-    assert len(opts) == 2
+    H.save(tok, [W, ("2026-12-06", "10:00", "13:00")])
+    uid = H.admin()
+    ids = [H.window_id(W_START_UTC), H.window_id("2026-12-06T09:00:00Z")]
+    dates = ["2026-12-05", "2026-12-06"]
+    starts = ["17:00", "10:00"]
     barrier = threading.Barrier(6)
     results, errors = [], []
 
     def worker(i):
-        opt = opts[i % 2]  # widersprüchliche Wahl aus parallelen Tabs
         with psycopg.connect(H.url, autocommit=True) as c:
             c.execute("set datetool.now = '2026-11-29 12:00:00+00'")
+            c.execute("select set_config('request.jwt.claim.sub', %s, false)", (uid,))
             barrier.wait()
             try:
-                r = c.execute("select guest_finalize(%s, %s, %s, %s, %s)",
-                              (tok, opt["id"], opt["start"], opt["end"], uuid.uuid4().hex)).fetchone()[0]
+                r = c.execute("select admin_confirm_window(%s, %s, %s, %s, null, 'Kino', '')",
+                              (ids[i % 2], dates[i % 2], starts[i % 2], "12:00" if i % 2 else "19:00")).fetchone()[0]
                 results.append(r)
             except psycopg.errors.RaiseException as e:
                 errors.append(e.diag.message_primary)
@@ -268,33 +198,79 @@ def test_concurrent_finalize_creates_at_most_one_meeting(H):
     for t in threads: t.join()
     assert H.one("select count(*) from meetings where status = 'confirmed'") == 1
     assert H.one("select count(*) from meetings") == 1
-    assert H.one("select count(*) from notifications") == 1
-    winner = H.one("select activity_id from meetings")
-    assert all(r["meeting"]["activity_id"] == winner for r in results)
-    assert set(errors) <= {"already_confirmed"}
-    assert len(results) + len(errors) == 6
+    assert len(results) == 1 and set(errors) == {"already_confirmed"}
 
 
-# ---------------------------------------------------------------- Zeitzonen
-def test_summer_and_winter_time(H):
-    w = H.slot(W_START, W_END, ["Minigolf"])
-    s = H.slot(S_START, S_END, ["Minigolf"])
+def test_activity_edit_does_not_change_confirmed_meeting(H):
+    _, tok = H.invitation()
+    H.save(tok, [(*W, "Minigolf")])
+    H.admin()
+    m = H.confirm(H.window_id(W_START_UTC), "2026-12-05", "17:00", "18:30", "Minigolf", "Anlage A")["meeting"]
+    H.conn.execute("update activities set name = 'Minigolf XL', duration_min = 30, location = 'B' where name = 'Minigolf'")
+    st = H.one("select guest_state(%s)", tok)["meeting"]
+    assert (st["activity_name"], st["location"], st["end"], st["sequence"]) == ("Minigolf", "Anlage A", m["end"], 0)
+
+
+def test_admin_change_time_becomes_proposal_location_direct(H):
+    _, tok = H.invitation()
+    H.save(tok, [W])
+    H.admin()
+    m = H.confirm(H.window_id(W_START_UTC), "2026-12-05", "17:00", "18:30")["meeting"]
+    r = H.one("select admin_change_meeting(false, '2026-12-05', '17:00', '18:30', 'Minigolf', 'Eingang Nord')")
+    assert r["mode"] == "updated" and r["meeting"]["sequence"] == 1 and r["meeting"]["uid"] == m["uid"]
+    assert H.one("select guest_state(%s)", tok)["meeting"]["change_note"].startswith("Geändert")
+    r = H.one("select admin_change_meeting(false, '2026-12-05', '18:00', '19:00', 'Minigolf', 'Eingang Nord')")
+    assert r["mode"] == "proposal"
+    st = H.one("select guest_state(%s)", tok)
+    assert st["meeting"]["start"] == W_START_UTC and st["host_proposal"]["id"] == r["proposal"]["id"]
+    acc = H.one("select guest_answer_host_proposal(%s, %s, true)", tok, r["proposal"]["id"])
+    assert acc["meeting"]["start"] == "2026-12-05T17:00:00Z" and acc["meeting"]["sequence"] == 2
+    assert acc["meeting"]["uid"] == m["uid"]
+    assert H.one("select count(*) from meetings where status = 'confirmed'") == 1
+    assert H.one("select count(*) from notifications where kind = 'host_proposal_accepted'") == 1
+
+
+def test_cancel_keeps_windows_new_round_clears_them(H):
+    _, tok = H.invitation()
+    H.save(tok, [W], message="Hallo")
+    H.admin()
+    H.confirm(H.window_id(W_START_UTC), "2026-12-05", "17:00", "18:00")
+    H.one("select admin_cancel_meeting(false)")
+    st = H.one("select guest_state(%s)", tok)
+    assert st["meeting"] is None and "aufgehoben" in st["notice"] and len(st["windows"]) == 1
+    # Lara kann danach wieder speichern, Moritz erneut bestätigen.
+    H.save(tok, [W])
+    H.confirm(H.window_id(W_START_UTC), "2026-12-05", "18:00", "19:00")
+    H.one("select admin_new_round(false)")
+    st = H.one("select guest_state(%s)", tok)
+    assert st["meeting"] is None and st["windows"] == [] and st["message"] == ""
+    assert "Neue Abstimmung" in st["notice"]
+    H.save(tok, [W])
+    assert H.one("select guest_state(%s)", tok)["notice"] == ""
+
+
+def test_reset_invitation(H):
+    _, tok = H.invitation()
+    H.save(tok, [W], message="Hallo")
+    H.admin()
+    H.one("select admin_reset_invitation(false)")
+    st = H.one("select guest_state(%s)", tok)
+    assert st["windows"] == [] and st["message"] == "" and st["availability_updated_at"] is None
+
+
+def test_admin_overview_shows_availability(H):
+    _, tok = H.invitation()
+    H.save(tok, [(*W, "Kino"), S], message="Nachricht")
     H.admin()
     ov = H.one("select admin_overview(false)")
-    by = {x["id"]: x for x in ov["slots"]}
-    assert (by[w]["local_start"], by[w]["local_end"]) == ("17:00", "19:00")
-    assert (by[s]["local_start"], by[s]["local_end"]) == ("17:00", "20:00")
-    # Eingabe in Berliner Zeit wird korrekt in UTC gespeichert
-    new_w = H.one("select admin_save_slot(null, false, '2026-12-10', '18:00', '20:00', '{}', '', true)")["id"]
-    new_s = H.one("select admin_save_slot(null, false, '2027-07-10', '18:00', '20:00', '{}', '', true)")["id"]
-    assert H.one("select _iso(start_at) from slots where id = %s", new_w) == "2026-12-10T17:00:00Z"
-    assert H.one("select _iso(start_at) from slots where id = %s", new_s) == "2027-07-10T16:00:00Z"
-    with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.one("select admin_save_slot(null, false, '2027-03-28', '02:15', '04:00', '{}', '', true)")
-    assert err(e)[0] == "invalid_time"
+    av = ov["availability"]
+    assert av["message"] == "Nachricht" and av["updated_at"]
+    assert [(w["local_date"], w["local_start"], w["activity_name"]) for w in av["windows"]] == [
+        ("2026-12-05", "17:00", "Kino"), ("2027-06-12", "17:00", None)]
+    assert "slots" not in ov and "response" not in ov
 
 
-# ---------------------------------------------------------------- Einladung / Token
+# ---------------------------------------------------------------- Einladung / Token / Demo
 def test_invalid_and_revoked_tokens_show_nothing(H):
     H.admin()
     H.one("select admin_create_invitation(false)")
@@ -303,6 +279,9 @@ def test_invalid_and_revoked_tokens_show_nothing(H):
     for bad in ["x", "0" * 64, tok[:-1] + ("a" if tok[-1] != "a" else "b")]:
         with pytest.raises(psycopg.errors.RaiseException) as e:
             H.one("select guest_state(%s)", bad)
+        assert err(e)[0] == "invalid_link"
+        with pytest.raises(psycopg.errors.RaiseException) as e:
+            H.save(bad, [W])
         assert err(e)[0] == "invalid_link"
     H.one("select admin_replace_link(false)")
     with pytest.raises(psycopg.errors.RaiseException) as e:
@@ -316,43 +295,40 @@ def test_invalid_and_revoked_tokens_show_nothing(H):
     assert err(e)[0] == "invalid_link"
 
 
-def test_demo_slots_never_visible_to_real_invitation(H):
-    H.slot(W_START, W_END, ["Minigolf"], demo=True)
-    real = H.slot("2026-12-08 10:00+00", "2026-12-08 12:00+00", ["Minigolf"])
+def test_demo_and_real_invitation_separate(H):
     _, tok = H.invitation()
     _, demo_tok = H.invitation(demo=True)
-    assert [s["id"] for s in H.one("select guest_state(%s)", tok)["slots"]] == [real]
-    assert [s["id"] for s in H.one("select guest_state(%s)", demo_tok)["slots"]] != [real]
+    H.save(demo_tok, [W])
+    assert H.one("select guest_state(%s)", tok)["windows"] == []
+    H.admin()
+    assert H.one("select admin_overview(false)")["availability"]["windows"] == []
+    assert len(H.one("select admin_overview(true)")["availability"]["windows"]) == 1
 
 
-def test_demo_seed_and_remove(H, db_url):
-    H.slot(W_START, W_END, ["Minigolf"])
+def test_demo_seed_and_remove(H):
     _, tok = H.invitation()
+    H.save(tok, [W])
     from conftest import DEMO_REMOVE, DEMO_SEED
     H.conn.execute(DEMO_SEED.read_text(encoding="utf-8"))
-    assert H.one("select count(*) from slots where is_demo") == 5
     assert H.one("select count(*) from invitations where is_demo") == 1
+    assert H.one("select count(*) from guest_windows w join invitations i on i.id = w.invitation_id where i.is_demo") == 5
     H.conn.execute(DEMO_REMOVE.read_text(encoding="utf-8"))
-    assert H.one("select count(*) from slots where is_demo") == 0
-    assert H.one("select count(*) from slots where not is_demo") == 1
-    assert H.one("select guest_state(%s)", tok)["guest_name"] == "Lara"
+    assert H.one("select count(*) from invitations where is_demo") == 0
+    assert len(H.one("select guest_state(%s)", tok)["windows"]) == 1
 
 
-# ---------------------------------------------------------------- Verwaltung
+# ---------------------------------------------------------------- Rechte
 def test_admin_requires_login_and_membership(H):
-    H.slot(W_START, W_END, ["Minigolf"])
+    _, tok = H.invitation()
+    H.save(tok, [W])
+    wid = H.window_id(W_START_UTC)
     with psycopg.connect(H.url, autocommit=True) as c:
         c.execute("set role anon")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            c.execute("select * from slots").fetchall()
-    with psycopg.connect(H.url, autocommit=True) as c:
-        c.execute("set role anon")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            c.execute("select admin_overview(false)")
-    with psycopg.connect(H.url, autocommit=True) as c:
-        c.execute("set role anon")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            c.execute("select _compute_options(null::invitations, false)")
+        for sql in ["select * from guest_windows", "select * from invitations",
+                    "select admin_overview(false)", "select _windows_json(1)",
+                    f"select admin_confirm_window({wid}, '2026-12-05', '17:00', '18:00', null, 'X', '')"]:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                c.execute(sql).fetchall()
     with psycopg.connect(H.url, autocommit=True) as c:
         # angemeldet, aber nicht in admin_users
         c.execute("select set_config('request.jwt.claim.sub', %s, false)", (str(uuid.uuid4()),))
@@ -361,94 +337,36 @@ def test_admin_requires_login_and_membership(H):
             c.execute("select admin_overview(false)")
         assert e.value.diag.message_primary == "forbidden"
         with pytest.raises(psycopg.errors.RaiseException):
-            c.execute("select admin_save_slot(null, false, '2026-12-10', '18:00', '20:00', '{}', '', true)")
+            c.execute(f"select admin_confirm_window({wid}, '2026-12-05', '17:00', '18:00', null, 'X', '')")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            c.execute("update slots set active = false")
-    assert H.one("select count(*) from slots") == 1
+            c.execute("delete from guest_windows")
+    assert H.one("select count(*) from guest_windows") == 1
+    assert H.one("select count(*) from meetings") == 0
+
+
+def test_old_slot_functions_are_gone(H):
+    for fn in ["guest_finalize", "guest_propose", "guest_save_selection", "admin_save_slot", "admin_accept_proposal"]:
+        assert H.one("select count(*) from pg_proc where proname = %s", fn) == 0
+    assert H.one("select to_regclass('public.slots')") is None
 
 
 def test_guest_role_can_use_guest_functions(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf"])
     _, tok = H.invitation()
     with psycopg.connect(H.url, autocommit=True) as c:
         c.execute("set datetool.now = '2026-11-29 12:00:00+00'")
         c.execute("set role anon")
+        r = c.execute("select guest_save_availability(%s, %s::jsonb, '')",
+                      (tok, json.dumps([{"date": W[0], "start": W[1], "end": W[2]}]))).fetchone()[0]
         st = c.execute("select guest_state(%s)", (tok,)).fetchone()[0]
-        assert st["slots"][0]["id"] == s1
-
-
-def test_proposal_accept_with_concrete_details(H):
-    _, tok = H.invitation()
-    res = H.select(tok, acts=["Eigener Vorschlag"], custom="Eislaufen", alt=("2026-12-20", "15:00", ""))
-    opt = options(res)[0]
-    assert opt["end"] is None
-    p = H.one("select guest_propose(%s, %s, %s)", tok, opt["id"], uuid.uuid4().hex)["proposal"]
-    H.admin()
-    with pytest.raises(psycopg.errors.RaiseException):
-        H.one("select admin_accept_proposal(%s, '2026-12-20', '15:00', '', null, 'Eislaufen', '')", p["id"])
-    r = H.one("select admin_accept_proposal(%s, '2026-12-20', '15:00', '17:00', null, 'Eislaufen', 'Eishalle')", p["id"])
-    assert r["meeting"]["start"] == "2026-12-20T14:00:00Z" and r["meeting"]["location"] == "Eishalle"
-    st = H.one("select guest_state(%s)", tok)
-    assert st["meeting"]["activity_name"] == "Eislaufen" and st["open_proposals"] == []
-    assert "bestätigt" in st["notice"]
-    with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.one("select admin_accept_proposal(%s, '2026-12-20', '15:00', '17:00', null, 'X', '')", p["id"])
-    assert err(e)[0] == "proposal_closed"
-
-
-def test_proposal_reject_visible_to_guest(H):
-    _, tok = H.invitation()
-    opt = options(H.select(tok, acts=["Spaziergang"], alt=("2026-12-20", "15:00", "")))[0]
-    p = H.one("select guest_propose(%s, %s, %s)", tok, opt["id"], uuid.uuid4().hex)["proposal"]
-    H.admin()
-    H.one("select admin_reject_proposal(%s, 'Da bin ich weg.')", p["id"])
-    st = H.one("select guest_state(%s)", tok)
-    assert st["open_proposals"] == [] and st["meeting"] is None and "Da bin ich weg." in st["notice"]
-
-
-def test_admin_change_time_becomes_proposal_location_direct(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf"])
-    _, tok = H.invitation()
-    m = H.finalize(tok, options(H.select(tok, slots=[s1], acts=["Minigolf"]))[0])["meeting"]
-    H.admin()
-    # Nur Treffpunkt -> direkte, sichtbare Änderung mit höherer Version
-    r = H.one("select admin_change_meeting(false, '2026-12-05', '17:00', '18:30', 'Minigolf', 'Eingang Nord')")
-    assert r["mode"] == "updated" and r["meeting"]["sequence"] == 1 and r["meeting"]["uid"] == m["uid"]
-    assert H.one("select guest_state(%s)", tok)["meeting"]["change_note"].startswith("Geändert")
-    # Zeitänderung -> Vorschlag; der bisherige Termin bleibt bis zur Zustimmung
-    r = H.one("select admin_change_meeting(false, '2026-12-05', '18:00', '19:00', 'Minigolf', 'Eingang Nord')")
-    assert r["mode"] == "proposal"
-    st = H.one("select guest_state(%s)", tok)
-    assert st["meeting"]["start"] == "2026-12-05T16:00:00Z" and st["host_proposal"]["id"] == r["proposal"]["id"]
-    acc = H.one("select guest_answer_host_proposal(%s, %s, true)", tok, r["proposal"]["id"])
-    assert acc["meeting"]["start"] == "2026-12-05T17:00:00Z" and acc["meeting"]["sequence"] == 2
-    assert acc["meeting"]["uid"] == m["uid"]
-    assert H.one("select count(*) from meetings where status = 'confirmed'") == 1
-    assert H.one("select count(*) from notifications where kind = 'host_proposal_accepted'") == 1
-
-
-def test_cancel_and_new_round(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf"])
-    _, tok = H.invitation()
-    H.finalize(tok, options(H.select(tok, slots=[s1], acts=["Minigolf"]))[0])
-    H.admin()
-    H.one("select admin_cancel_meeting(false)")
-    st = H.one("select guest_state(%s)", tok)
-    assert st["meeting"] is None and "aufgehoben" in st["notice"]
-    # danach kann Lara erneut festlegen
-    H.finalize(tok, options(H.select(tok, slots=[s1], acts=["Minigolf"]))[0])
-    H.one("select admin_new_round(false)")
-    st = H.one("select guest_state(%s)", tok)
-    assert st["meeting"] is None and st["response"] is None and "Neue Abstimmung" in st["notice"]
+        assert st["windows"][0]["id"] == r["windows"][0]["id"]
 
 
 # ---------------------------------------------------------------- Benachrichtigung/E-Mail
 def test_email_status_flow_never_fakes_success(H):
-    s1 = H.slot(W_START, W_END, ["Minigolf"])
     _, tok = H.invitation()
     H.admin()
     H.one("select admin_save_settings('', true)")
-    H.finalize(tok, options(H.select(tok, slots=[s1], acts=["Minigolf"]))[0])
+    H.save(tok, [W])
     nid, status = H.q("select id, email_status from notifications")[0]
     assert status == "pending"
     claimed = H.q("select id from email_claim(null)")
@@ -456,16 +374,14 @@ def test_email_status_flow_never_fakes_success(H):
     assert H.q("select id from email_claim(null)") == []  # kein Doppelversand
     H.one("select email_finish(%s, false, 'SMTP down')", nid)
     assert H.q("select email_status, email_error from notifications")[0] == ("failed", "SMTP down")
-    # Termin bleibt bestehen
-    assert H.one("select count(*) from meetings where status = 'confirmed'") == 1
+    assert H.one("select count(*) from guest_windows") == 1   # Zeiten bleiben gespeichert
     H.one("select admin_requeue_email(%s)", nid)
     assert H.one("select count(*) from notifications") == 1  # keine Duplikate
     H.q("select id from email_claim(%s)", nid)
     H.one("select email_finish(%s, true, '')", nid)
     assert H.one("select email_status from notifications") == "sent"
-    with pytest.raises(psycopg.errors.RaiseException) as e:
-        H.one("select admin_requeue_email(%s)", nid)
-    assert err(e)[0] == "already_sent"
+    code, _ = raises(H, "select admin_requeue_email(%s)", nid)
+    assert code == "already_sent"
 
 
 def test_extra_program_only_when_configured(H):
@@ -494,4 +410,3 @@ def test_default_activities_present(H):
     names = [r[0] for r in H.q("select name from activities order by sort_order")]
     assert names == ["Minigolf", "Café & Lernen", "Weihnachtsmarkt", "Spaziergang", "Kino",
                      "Überrasch mich", "Eigener Vorschlag"]
-    assert "Kochen" not in names

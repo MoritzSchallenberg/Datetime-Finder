@@ -2,7 +2,7 @@
 // Prüfung gegen admin_users in jeder admin_*-Funktion.
 (function () {
   "use strict";
-  const { h, clear, cfg, fmtDate, fmtDateShort, fmtTime, fmtRange, fmtStamp, localParts, groupByDate, ApiError } = DT;
+  const { h, clear, cfg, fmtDate, fmtRange, fmtStamp, localParts, ApiError } = DT;
   const root = document.getElementById("root");
   const toastEl = document.getElementById("toast");
   const SESSION_KEY = "datetool-admin-session";
@@ -119,7 +119,7 @@
   }
 
   // ---------- Dashboard ----------
-  const SECTIONS = ["notifs", "invite", "status", "slots", "activities", "settings"];
+  const SECTIONS = ["notifs", "invite", "status", "activities", "settings"];
   function renderShell() {
     clear(root);
     const demoToggle = h("label", { class: "check" },
@@ -129,9 +129,9 @@
     DT.append(root, [
       h("div", { class: "admin-head" }, h("h1", {}, "Verwaltung"),
         h("div", { class: "btns" }, demoToggle, h("button", { class: "btn small", type: "button", onclick: logout }, "Abmelden"))),
-      A.demo ? h("p", { class: "callout" }, "DEMOMODUS: Du bearbeitest fiktive Demo-Termine und die Demo-Einladung. Echte Daten sind getrennt.") : null,
+      A.demo ? h("p", { class: "callout" }, "DEMOMODUS: Du siehst die Demo-Einladung mit fiktiven Zeiten. Echte Daten sind getrennt.") : null,
       h("nav", { class: "nav", "aria-label": "Bereiche" },
-        [["notifs", "Benachrichtigungen"], ["invite", "Einladung"], ["status", "Stand"], ["slots", "Termine"], ["activities", "Aktivitäten"], ["settings", "Einstellungen"]]
+        [["notifs", "Benachrichtigungen"], ["invite", "Einladung"], ["status", "Laras Zeiten"], ["activities", "Aktivitäten"], ["settings", "Einstellungen"]]
           .map(([id, t]) => h("a", { href: "#" + id }, t))),
       SECTIONS.map((id) => h("section", { class: "panel", id, "aria-live": id === "notifs" ? "polite" : null }))]);
   }
@@ -149,7 +149,6 @@
     if (all || !isBusy("status")) mount("status", statusSection());
     if (all) {
       mount("invite", inviteSection());
-      mount("slots", slotSection());
       mount("activities", activitySection());
       mount("settings", settingsSection());
     }
@@ -249,15 +248,13 @@
     return frag;
   }
 
-  // ----- Laras Stand -----
+  // ----- Laras Zeiten -----
   function statusSection() {
     const d = A.data;
-    const frag = h("div", {}, h("h2", {}, `Stand mit ${guest()}`));
+    const frag = h("div", {}, h("h2", {}, `${guest()}s Zeiten`));
     if (!d.invitation) { frag.append(h("p", { class: "hint" }, "Noch keine Einladung.")); return frag; }
 
-    // Festgelegtes Treffen
     if (d.meeting) frag.append(meetingBlock(d.meeting));
-    else frag.append(h("p", {}, h("strong", {}, "Kein Treffen festgelegt.")));
 
     const hostOpen = d.proposals.filter((p) => p.direction === "host" && p.status === "open");
     for (const p of hostOpen) {
@@ -265,25 +262,19 @@
         `${p.activity_name}, ${fmtDate(p.start)}, ${fmtRange(p.start, p.end)}`, p.location ? `, ${p.location}` : ""));
     }
 
-    // Offene Vorschläge von Lara
-    const open = d.proposals.filter((p) => p.direction === "guest" && p.status === "open");
-    frag.append(h("h3", {}, `Offene Vorschläge (${open.length})`));
-    if (!open.length) frag.append(h("p", { class: "hint" }, "Keine."));
-    for (const p of open) frag.append(proposalBlock(p));
-
-    // Auswahl
-    frag.append(h("h3", {}, `${guest()}s Auswahl`));
-    const r = d.response;
-    if (!r) frag.append(h("p", { class: "hint" }, "Noch keine Auswahl gespeichert."));
-    else {
-      const slotLabels = r.slot_ids.map((id) => { const s = d.slots.find((x) => x.id === id); return s ? `${fmtDateShort(s.start)}, ${fmtRange(s.start, s.end)}` : `Termin #${id}`; });
-      frag.append(h("dl", {},
-        h("dt", {}, "Zeiten"), h("dd", {}, slotLabels.length ? slotLabels.join(" · ") : "–"),
-        h("dt", {}, "Eigene Zeit"), h("dd", {}, r.alt_date ? `${r.alt_date} ${r.alt_start}${r.alt_end ? "–" + r.alt_end : ""} Uhr` : "–"),
-        h("dt", {}, "Aktivitäten"), h("dd", {}, r.activity_ids.map(actName).join(", ") || "–"),
-        h("dt", {}, "Eigene Idee"), h("dd", {}, r.custom_activity || "–"),
-        h("dt", {}, "Nachricht"), h("dd", {}, r.message || "–"),
-        h("dt", {}, "Aktualisiert"), h("dd", {}, fmtStamp(r.updated_at))));
+    const av = d.availability || { windows: [] };
+    const upcoming = av.windows.filter((w) => !w.past);
+    if (!av.updated_at) {
+      frag.append(h("p", { class: "hint" }, `${guest()} hat noch keine Zeiten eingetragen. Schick ihr den Link aus „Einladung“.`));
+    } else {
+      frag.append(h("p", { class: "meta" }, "Zuletzt aktualisiert: " + fmtStamp(av.updated_at)));
+      if (av.message) frag.append(h("p", {}, "Nachricht: ", h("em", {}, `„${av.message}“`)));
+      if (!d.meeting) frag.append(h("p", { class: "hint" }, `Wähle eine Zeit aus und lege das Treffen fest. ${guest()} sieht es danach sofort auf ihrer Seite.`));
+      if (!upcoming.length) frag.append(h("p", { class: "callout" }, `Alle Zeiten von ${guest()} liegen in der Vergangenheit.`));
+      for (const w of upcoming) frag.append(windowBlock(w, !d.meeting));
+      const past = av.windows.filter((w) => w.past);
+      if (past.length) frag.append(h("details", {}, h("summary", {}, `Vergangene Zeiten (${past.length})`),
+        past.map((w) => h("p", { class: "meta" }, `${fmtDate(w.start)}, ${w.local_start}–${w.local_end} Uhr · ${wishLabel(w)}`))));
     }
 
     const done = d.proposals.filter((p) => p.status !== "open");
@@ -293,9 +284,58 @@
         d.past_meetings.map((m) => h("p", { class: "meta" }, `Aufgehoben: ${m.activity_name}, ${fmtStamp(m.start)}`))));
     }
     frag.append(h("div", { class: "btns" }, h("button", { class: "btn small", type: "button", onclick: () => {
-      if (confirm("Neue Abstimmung eröffnen? Ein festgelegtes Treffen wird aufgehoben, offene Vorschläge geschlossen und die Auswahl geleert.")) act(() => call("admin_new_round", { p_demo: A.demo }), "Neue Abstimmung eröffnet.");
+      if (confirm(`Neue Abstimmung eröffnen? Ein festgelegtes Treffen wird aufgehoben und ${guest()}s Zeiten werden gelöscht. Sie trägt dann neu ein.`)) act(() => call("admin_new_round", { p_demo: A.demo }), "Neue Abstimmung eröffnet.");
     } }, "Neue Abstimmung eröffnen")));
     return frag;
+  }
+
+  function wishLabel(w) {
+    if (w.activity_kind === "custom") return `Wunsch: ✏️ ${w.custom_text}`;
+    if (w.activity_name) return `Wunsch: ${w.icon ? w.icon + " " : ""}${w.activity_name}`;
+    return "Aktivität egal";
+  }
+
+  function addMinutes(hhmm, mins) {
+    const [hh, mm] = hhmm.split(":").map(Number);
+    const t = Math.min(hh * 60 + mm + mins, 24 * 60);
+    return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+  }
+  const toMin = (hhmm) => { const [hh, mm] = hhmm.split(":").map(Number); return hh * 60 + mm; };
+
+  function windowBlock(w, canConfirm) {
+    const key = "w" + w.id;
+    const box = h("div", { class: "item" },
+      h("div", { class: "item-head" },
+        h("strong", {}, `${fmtDate(w.start)}, ${w.local_start}–${w.local_end} Uhr`),
+        canConfirm ? h("button", { class: "btn small primary", type: "button", onclick: () => { A.open[key] = !A.open[key]; mount("status", statusSection()); } }, A.open[key] ? "Schließen" : "Termin daraus machen …") : null),
+      h("p", { class: "meta" }, wishLabel(w)));
+    if (canConfirm && A.open[key]) box.append(confirmForm(w));
+    return box;
+  }
+
+  function confirmForm(w) {
+    const act0 = A.data.activities.find((a) => a.id === w.activity_id);
+    const concrete = act0 && act0.kind === "concrete" ? act0 : null;
+    const winMins = toMin(w.local_end) - toMin(w.local_start);
+    const dur = concrete && concrete.duration_min ? Math.min(concrete.duration_min, winMins) : Math.min(120, winMins);
+    const name = concrete ? concrete.name : w.activity_kind === "custom" ? w.custom_text : "";
+    const form = h("form", { class: "inline-form", onsubmit: (e) => {
+      e.preventDefault();
+      const nm = val(form, "activity").trim();
+      const match = A.data.activities.find((a) => a.kind === "concrete" && a.name === nm);
+      act(() => call("admin_confirm_window", { p_window_id: w.id, p_date: w.local_date, p_start: val(form, "start"), p_end: val(form, "end"),
+        p_activity_id: match ? match.id : null, p_activity_name: nm, p_location: val(form, "location") }),
+        `Treffen festgelegt. ${guest()} sieht es jetzt auf ihrer Seite.`);
+    } },
+      h("p", { class: "hint" }, `Innerhalb von ${w.local_start}–${w.local_end} Uhr hat ${guest()} Zeit.` + (w.activity_kind === "surprise" ? " Sie wünscht sich eine Überraschung – such etwas aus." : "")),
+      h("div", { class: "grid2" },
+        input("start", "Beginn", { type: "time", value: w.local_start, min: w.local_start, required: true }),
+        input("end", "Ende", { type: "time", value: addMinutes(w.local_start, dur) === "24:00" ? "23:59" : addMinutes(w.local_start, dur), required: true })),
+      input("activity", "Aktivität", { type: "text", value: name, list: "dl-w" + w.id, required: true, maxlength: "80" }),
+      activityDatalist("dl-w" + w.id),
+      input("location", "Treffpunkt (optional)", { type: "text", value: (concrete && concrete.location) || "", maxlength: "200" }),
+      h("div", { class: "btns" }, h("button", { class: "btn small primary", type: "submit" }, "Treffen festlegen")));
+    return form;
   }
 
   function meetingBlock(m) {
@@ -351,110 +391,6 @@
     return form;
   }
 
-  function proposalBlock(p) {
-    const box = h("div", { class: "status pending" },
-      h("h3", {}, `${p.activity_kind === "custom" ? "Eigene Idee" : p.activity_kind === "open" ? "Aktivität offen" : "Vorschlag"}: ${p.activity_name}`),
-      h("p", {}, `${fmtDate(p.start)}, ${fmtRange(p.start, p.end)}`, p.slot_id ? " (freigegebene Zeit)" : " (eigene Zeit, deine Verfügbarkeit ungeprüft)"),
-      p.message ? h("p", {}, h("em", {}, `„${p.message}“`)) : null,
-      h("p", { class: "meta" }, "Eingegangen: " + fmtStamp(p.created_at)));
-    const key = "p" + p.id;
-    box.append(h("div", { class: "btns" },
-      h("button", { class: "btn small", type: "button", onclick: () => { A.open[key] = A.open[key] === "reject" ? null : "reject"; mount("status", statusSection()); } }, "Ablehnen"),
-      h("button", { class: "btn small primary", type: "button", onclick: () => { A.open[key] = A.open[key] === "accept" ? null : "accept"; mount("status", statusSection()); } }, "Bestätigen …")));
-
-    if (A.open[key] === "accept") {
-      const st = localParts(p.start);
-      const act0 = A.data.activities.find((a) => a.id === p.activity_id);
-      const endIso = p.end || new Date(Date.parse(p.start) + ((act0 && act0.duration_min) || 120) * 60000).toISOString();
-      const form = h("form", { class: "inline-form", onsubmit: (e) => {
-        e.preventDefault();
-        const name = val(form, "activity").trim();
-        const match = A.data.activities.find((a) => a.kind === "concrete" && a.name === name);
-        act(() => call("admin_accept_proposal", { p_id: p.id, p_date: val(form, "date"), p_start: val(form, "start"), p_end: val(form, "end"),
-          p_activity_id: match ? match.id : null, p_activity_name: name, p_location: val(form, "location") }), "Vorschlag bestätigt. Das Treffen steht.");
-      } },
-        h("p", { class: "hint" }, "Bitte konkrete Details festlegen."),
-        h("div", { class: "row3" },
-          input("date", "Datum", { type: "date", value: st.date, required: true }),
-          input("start", "Beginn", { type: "time", value: st.time, required: true }),
-          input("end", "Ende", { type: "time", value: localParts(endIso).time, required: true })),
-        input("activity", "Aktivität", { type: "text", value: p.activity_kind === "open" ? "" : p.activity_name, list: "dl-acc" + p.id, required: true }),
-        activityDatalist("dl-acc" + p.id),
-        input("location", "Treffpunkt (optional)", { type: "text", value: p.location || (act0 && act0.location) || "" }),
-        h("div", { class: "btns" }, h("button", { class: "btn small primary", type: "submit" }, "Treffen bestätigen")));
-      box.append(form);
-    }
-    if (A.open[key] === "reject") {
-      const form = h("form", { class: "inline-form", onsubmit: (e) => {
-        e.preventDefault();
-        act(() => call("admin_reject_proposal", { p_id: p.id, p_note: val(form, "note") }), "Vorschlag abgelehnt.");
-      } },
-        input("note", `Kurze Nachricht an ${guest()} (optional)`, { type: "text", maxlength: "500" }),
-        h("div", { class: "btns" }, h("button", { class: "btn small danger", type: "submit" }, "Ablehnen")));
-      box.append(form);
-    }
-    return box;
-  }
-
-  // ----- Termine -----
-  function slotForm(s) {
-    const concrete = A.data.activities.filter((a) => a.kind === "concrete");
-    const selected = new Set(s ? s.activity_ids : concrete.filter((a) => a.default_allowed && a.active).map((a) => a.id));
-    const form = h("form", { class: "inline-form", onsubmit: (e) => {
-      e.preventDefault();
-      const ids = [...form.querySelectorAll("input[name=act]:checked")].map((x) => Number(x.value));
-      act(() => call("admin_save_slot", { p_id: s ? s.id : null, p_demo: A.demo, p_date: val(form, "date"), p_start: val(form, "start"), p_end: val(form, "end"),
-        p_activity_ids: ids, p_note: val(form, "note"), p_active: form.elements.active.checked }), s ? "Termin gespeichert." : "Termin angelegt.");
-    } },
-      h("h3", {}, s ? "Termin bearbeiten" : "Neuer Termin"),
-      h("div", { class: "row3" },
-        input("date", "Datum", { type: "date", value: s ? s.local_date : "", required: true }),
-        input("start", "Beginn", { type: "time", value: s ? s.local_start : "", required: true }),
-        input("end", "Verfügbar bis", { type: "time", value: s ? s.local_end : "", required: true })),
-      h("fieldset", { class: "group" }, h("legend", {}, "Erlaubte Aktivitäten"),
-        h("div", { class: "checks" }, concrete.map((a) => h("label", { class: "check" },
-          h("input", { type: "checkbox", name: "act", value: String(a.id), checked: selected.has(a.id) }),
-          `${a.name} (${a.duration_min} Min.)${a.active ? "" : " – deaktiviert"}`)))),
-      h("p", { class: "hint" }, "Saisonale Aktivitäten wie Weihnachtsmarkt oder Kino nur ankreuzen, wenn sie zu diesem Termin wirklich möglich sind."),
-      input("note", "Notiz für Lara (optional)", { type: "text", value: s ? s.note : "", maxlength: "200" }),
-      h("label", { class: "check" }, h("input", { type: "checkbox", name: "active", checked: s ? s.active : true }), "Aktiv (für Lara sichtbar)"),
-      h("div", { class: "btns" },
-        h("button", { class: "btn small", type: "button", onclick: () => { A.open.slot = null; mount("slots", slotSection()); } }, "Abbrechen"),
-        h("button", { class: "btn small primary", type: "submit" }, "Speichern")));
-    return form;
-  }
-
-  function slotSection() {
-    const d = A.data;
-    const frag = h("div", {}, h("div", { class: "item-head" }, h("h2", {}, A.demo ? "Termine (Demo)" : "Meine Termine"),
-      h("button", { class: "btn small primary", type: "button", onclick: () => { A.open.slot = "new"; mount("slots", slotSection()); } }, "Termin hinzufügen")));
-    if (A.open.slot === "new") frag.append(slotForm(null));
-    const upcoming = d.slots.filter((s) => !s.past), past = d.slots.filter((s) => s.past);
-    if (!upcoming.length) frag.append(h("p", { class: "hint" }, `Keine zukünftigen Termine. ${guest()} sieht eine Leermeldung und kann selbst etwas vorschlagen.`));
-    for (const g of groupByDate(upcoming)) {
-      frag.append(h("h3", {}, g.label));
-      for (const s of g.items) frag.append(slotItem(s));
-    }
-    if (past.length) frag.append(h("details", {}, h("summary", {}, `Vergangene Termine (${past.length})`), past.map(slotItem)));
-    return frag;
-  }
-
-  function slotItem(s) {
-    const tooLong = s.activity_ids.filter((id) => !s.fits.includes(id));
-    const el = h("div", { class: "item" },
-      h("div", { class: "item-head" },
-        h("strong", {}, `${s.past ? fmtDateShort(s.start) + ", " : ""}${fmtRange(s.start, s.end)}`),
-        h("span", {}, s.past ? h("span", { class: "badge off" }, "vergangen") : s.active ? h("span", { class: "badge" }, "aktiv") : h("span", { class: "badge off" }, "deaktiviert"))),
-      h("p", { class: "meta" }, "Aktivitäten: ", s.activity_ids.length ? s.activity_ids.map((id) => actName(id) + (tooLong.includes(id) ? " (passt zeitlich nicht)" : "")).join(", ") : "keine"),
-      s.note ? h("p", { class: "meta" }, s.note) : null,
-      !s.past ? h("div", { class: "btns" },
-        h("button", { class: "btn small", type: "button", onclick: () => { A.open.slot = s.id; mount("slots", slotSection()); } }, "Bearbeiten"),
-        h("button", { class: "btn small", type: "button", onclick: () => act(() => call("admin_set_slot_active", { p_id: s.id, p_active: !s.active }), s.active ? "Termin deaktiviert." : "Termin aktiviert.") },
-          s.active ? "Deaktivieren" : "Aktivieren")) : null);
-    if (A.open.slot === s.id) el.append(slotForm(s));
-    return el;
-  }
-
   // ----- Aktivitäten -----
   function activityForm(a) {
     const special = a && a.kind !== "concrete";
@@ -462,7 +398,7 @@
       e.preventDefault();
       act(() => call("admin_save_activity", { p_id: a ? a.id : null, p_name: val(form, "name"), p_description: val(form, "description"), p_icon: val(form, "icon"),
         p_duration_min: special ? null : Number(val(form, "duration")) || null, p_location: special ? "" : val(form, "location"),
-        p_default_allowed: special ? false : form.elements.default_allowed.checked, p_active: form.elements.active.checked }), "Aktivität gespeichert.");
+        p_default_allowed: a ? a.default_allowed : false, p_active: form.elements.active.checked }), "Aktivität gespeichert.");
     } },
       h("div", { class: "grid2" },
         input("name", "Name", { type: "text", value: a ? a.name : "", required: true, maxlength: "60" }),
@@ -471,7 +407,6 @@
       special ? null : h("div", { class: "grid2" },
         input("duration", "Dauer (Minuten)", { type: "number", min: "5", max: "1440", step: "5", value: a ? a.duration_min : "", required: true }),
         input("location", "Treffpunkt (optional)", { type: "text", value: a ? a.location : "", maxlength: "200" })),
-      special ? null : h("label", { class: "check" }, h("input", { type: "checkbox", name: "default_allowed", checked: a ? a.default_allowed : false }), "Bei neuen Terminen vorauswählen"),
       h("label", { class: "check" }, h("input", { type: "checkbox", name: "active", checked: a ? a.active : true }), "Aktiv"),
       h("div", { class: "btns" },
         h("button", { class: "btn small", type: "button", onclick: () => { A.open.act = null; mount("activities", activitySection()); } }, "Abbrechen"),

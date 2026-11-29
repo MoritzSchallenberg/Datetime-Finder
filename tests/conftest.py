@@ -4,10 +4,11 @@ TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres pytest
 
 Für jeden Testlauf wird eine frische Datenbank `datetool_test` angelegt,
 mit Supabase-Ersatzobjekten (Rollen anon/authenticated/service_role,
-auth.uid(), auth.users) versehen und die Migration eingespielt.
+auth.uid(), auth.users) versehen und alle Migrationen der Reihe nach eingespielt.
 """
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from pathlib import Path
@@ -16,7 +17,7 @@ import psycopg
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-MIGRATION = ROOT / "supabase" / "migrations" / "20261129000000_datetool.sql"
+MIGRATIONS = sorted((ROOT / "supabase" / "migrations").glob("*.sql"))
 DEMO_SEED = ROOT / "supabase" / "demo_seed.sql"
 DEMO_REMOVE = ROOT / "supabase" / "demo_remove.sql"
 
@@ -56,7 +57,8 @@ def db_url():
     url = _url_for(TEST_DB)
     with psycopg.connect(url, autocommit=True) as c:
         c.execute(SUPABASE_STUBS)
-        c.execute(MIGRATION.read_text(encoding="utf-8"))
+        for m in MIGRATIONS:
+            c.execute(m.read_text(encoding="utf-8"))
         # Ausgangsstand der Aktivitäten sichern, damit jeder Test damit beginnt.
         c.execute("create table _activities_seed as select * from activities")
     return url
@@ -67,8 +69,8 @@ def db(db_url):
     """Verbindung mit sauberem Datenstand (Aktivitäten im Ausgangszustand)."""
     conn = psycopg.connect(db_url, autocommit=True)
     conn.execute("""
-        truncate notifications, proposals, meetings, responses, invitation_tokens,
-                 invitations, slot_activities, slots, admin_users restart identity cascade;
+        truncate notifications, proposals, meetings, guest_windows, invitation_tokens,
+                 invitations, admin_users restart identity cascade;
         truncate activities cascade;
         insert into activities overriding system value select * from _activities_seed;
         delete from auth.users;
@@ -99,14 +101,6 @@ class Helper:
     def set_duration(self, name, minutes):
         self.conn.execute("update activities set duration_min = %s where name = %s", (minutes, name))
 
-    def slot(self, start, end, acts, demo=False, active=True):
-        sid = self.one(
-            "insert into slots (start_at, end_at, is_demo, active) values (%s::timestamptz, %s::timestamptz, %s, %s) returning id",
-            start, end, demo, active)
-        for a in acts:
-            self.conn.execute("insert into slot_activities values (%s, %s)", (sid, self.act(a)))
-        return sid
-
     def invitation(self, demo=False):
         inv = self.one("insert into invitations (is_demo) values (%s) returning id", demo)
         token = uuid.uuid4().hex + uuid.uuid4().hex
@@ -115,16 +109,22 @@ class Helper:
             (inv, token, token))
         return inv, token
 
-    def select(self, token, slots=(), acts=(), custom="", message="", alt=("", "", "")):
-        ids = [self.act(a) for a in acts]
-        return self.one(
-            "select guest_save_selection(%s, %s::bigint[], %s::bigint[], %s, %s, %s, %s, %s)",
-            token, list(slots), ids, custom, message, *alt)
+    def save(self, token, windows, message=""):
+        """windows: Liste von (datum, beginn, ende[, aktivität[, eigene idee]])."""
+        payload = []
+        for w in windows:
+            date, start, end, act, custom = (list(w) + [None, ""])[:5]
+            payload.append({"date": date, "start": start, "end": end,
+                            "activity_id": self.act(act) if act else None, "custom_text": custom})
+        return self.one("select guest_save_availability(%s, %s::jsonb, %s)",
+                        token, json.dumps(payload), message)
 
-    def finalize(self, token, option, key=None):
-        key = key or uuid.uuid4().hex
-        return self.one("select guest_finalize(%s, %s, %s, %s, %s)",
-                        token, option["id"], option["start"], option["end"], key)
+    def window_id(self, start_iso):
+        return self.one("select id from guest_windows where start_at = %s::timestamptz", start_iso)
+
+    def confirm(self, window_id, date, start, end, activity="Minigolf", location=""):
+        return self.one("select admin_confirm_window(%s, %s, %s, %s, %s, %s, %s)",
+                        window_id, date, start, end, self.act(activity), activity, location)
 
     def admin(self):
         uid = str(uuid.uuid4())

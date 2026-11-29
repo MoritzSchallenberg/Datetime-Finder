@@ -1,6 +1,6 @@
 # Termin finden – Moritz & Lara
 
-Kleine Web-App: Moritz gibt Termine frei, Lara wählt über ihren persönlichen Link Zeiten und Aktivitäten und legt ein passendes Treffen fest (oder schickt einen Vorschlag).
+Kleine Web-App: Lara trägt über ihren persönlichen Link in einem Wochenraster ein, wann sie Zeit hat, und wählt je Zeit, worauf sie am meisten Lust hat. Moritz sucht in der Verwaltung daraus einen Termin aus und legt das Treffen fest. Lara sieht es sofort und kann es in ihren Kalender übernehmen.
 
 - **Oberfläche:** statische Seiten in `docs/` → GitHub Pages
 - **Daten & Logik:** Supabase (Postgres). Die gesamte Terminlogik läuft serverseitig als Datenbankfunktionen mit Transaktionen.
@@ -9,18 +9,18 @@ Kleine Web-App: Moritz gibt Termine frei, Lara wählt über ihren persönlichen 
 ```
 docs/                       GitHub Pages (index.html = Laras Seite, admin.html = Verwaltung)
   assets/config.js          ← Supabase-URL + anon key eintragen
-supabase/migrations/…sql    Schema, Rechte, Terminlogik (einmal ausführen)
+supabase/migrations/*.sql   Schema, Rechte, Logik (der Reihe nach einspielen, z. B. `supabase db push`)
 supabase/setup_admin.sql    Verwaltungszugang freischalten
 supabase/demo_seed.sql      Demodaten einspielen      supabase/demo_remove.sql  Demodaten entfernen
 supabase/functions/notify-email/   E-Mail-Versand (optional)
-tests/                      automatisierte Tests der Terminlogik
+tests/                      automatisierte Tests der Datenbanklogik
 ```
 
 ## Einrichtung (ca. 15 Minuten)
 
 ### 1. Supabase-Projekt
 1. Kostenloses Konto auf <https://supabase.com>, **New project** (Region z. B. Frankfurt).
-2. **SQL Editor** → Inhalt von `supabase/migrations/20261129000000_datetool.sql` einfügen → **Run**.
+2. Migrationen einspielen: per CLI `supabase link --project-ref <ref>` und `supabase db push`, oder im **SQL Editor** die Dateien aus `supabase/migrations/` nacheinander (nach Dateinamen sortiert) ausführen.
 3. **Authentication → Sign In / Providers**: „Allow new users to sign up“ **ausschalten**.
 4. **Authentication → Users → Add user**: deine E-Mail + ein starkes Passwort (Haken „Auto confirm“).
 5. **SQL Editor**: `supabase/setup_admin.sql` öffnen, deine E-Mail eintragen, ausführen.
@@ -50,19 +50,19 @@ Lokal ansehen: `python -m http.server 8080 -d docs` → <http://localhost:8080/a
 ## Nutzung
 
 ### Moritz (Verwaltung, `admin.html`)
-- **Termine:** Klicke „Termin hinzufügen“ und gib Datum, Beginn, „Verfügbar bis“ und die erlaubten Aktivitäten an. Weihnachtsmarkt und Kino sind nie vorausgewählt und müssen pro Termin ausdrücklich angekreuzt werden. Termine lassen sich bearbeiten und deaktivieren.
-- **Aktivitäten:** Dauer, optionaler Treffpunkt, Reihenfolge (↑↓), aktiv/deaktiviert, neue hinzufügen. Die Dauern (Minigolf 90, Café & Lernen 120, Weihnachtsmarkt 90, Spaziergang 60, Kino 150 Min.) sind **Startwerte**, bitte anpassen. Treffpunkte sind leer.
-- **Einladung:** Klicke „Einladung erstellen“ und dann **„Link kopieren“**. Den Link kannst du jederzeit wieder kopieren. Außerdem gibt es „Neuen Link erzeugen“ (der alte Link wird sofort ungültig), „Deaktivieren“ und „Zurücksetzen“.
-- **Stand:** Hier siehst du Laras Auswahl, ihre Nachricht, offene Vorschläge (bestätigen mit konkreten Details oder ablehnen) und das festgelegte Treffen (mit Kalenderdatei, Ändern und Aufheben mit Rückfrage). Mit „Neue Abstimmung eröffnen“ startest du eine neue Runde.
-- **Änderungen an einem festgelegten Treffen:** Eine neue Zeit, ein neues Datum oder eine neue Aktivität geht als **Vorschlag an Lara**. Der alte Termin gilt, bis sie zustimmt. Nur ein geänderter Treffpunkt wird sofort übernommen und für Lara sichtbar markiert. Die Kalender-Version wird dabei erhöht.
-- **Benachrichtigungen** erscheinen dauerhaft oben und werden alle 20 Sekunden aktualisiert.
+- **Einladung:** Klicke „Einladung erstellen“ und dann **„Link kopieren“**. Den Link kannst du jederzeit wieder kopieren. Außerdem gibt es „Neuen Link erzeugen“ (der alte Link wird sofort ungültig), „Deaktivieren“ und „Zurücksetzen“ (löscht Laras Zeiten und hebt ein Treffen auf).
+- **Laras Zeiten:** Hier siehst du jede Zeit, die Lara eingetragen hat, mit ihrem Aktivitätswunsch und ihrer Nachricht. Mit **„Termin daraus machen …“** legst du Beginn, Ende, Aktivität und Treffpunkt fest. Beginn und Ende sind vorausgefüllt (Dauer der gewünschten Aktivität) und müssen innerhalb ihrer Zeit liegen, das prüft der Server. Danach steht das Treffen, und Lara sieht es sofort.
+- **Festgelegtes Treffen:** Kalenderdatei, Ändern und Aufheben (mit Rückfrage). Nach dem Aufheben kann Lara ihre Zeiten anpassen und neu senden. „Neue Abstimmung eröffnen“ löscht ihre Zeiten, und sie trägt neu ein.
+- **Änderungen an einem festgelegten Treffen:** Eine neue Zeit, ein neues Datum oder eine neue Aktivität geht als **Vorschlag an Lara**. Der alte Termin gilt, bis sie zustimmt. Nur ein geänderter Treffpunkt wird sofort übernommen und ihr angezeigt.
+- **Aktivitäten:** Dauer, optionaler Treffpunkt, Reihenfolge (↑↓), aktiv/deaktiviert, neue hinzufügen. Die Dauer dient als Vorschlag für das Ende des Treffens.
+- **Benachrichtigungen** erscheinen dauerhaft oben (z. B. „Lara hat eingetragen, wann sie Zeit hat“) und werden alle 20 Sekunden aktualisiert.
 - **Weiterer Programmpunkt** (z. B. „danach noch ein Getränk“): unter Einstellungen. Wird nur angezeigt, wenn er eingetragen ist.
 
 ### Lara (persönlicher Link)
-1. **Zeit auswählen:** eine oder mehrere freigegebene Zeiten, optional eine Nachricht oder eine eigene Zeit.
-2. **Aktivität auswählen:** mehrere möglich, auch „Überrasch mich“ oder eine eigene Idee.
-3. **Treffen festlegen:** Sie sieht nur Kombinationen, die zeitlich passen und freigegeben sind, wählt genau eine aus und sieht eine Zusammenfassung. Dann tippt sie „Treffen festlegen“, oder bei eigenen Ideen und Zeiten „Vorschlag senden“.
-4. Danach erscheint die Bestätigung mit „In Kalender übernehmen“ (.ics). Ein offener Vorschlag zeigt „Moritz bestätigt ihn noch“. Der Stand bleibt beim Neuladen und auf anderen Geräten erhalten.
+1. **Zeit eintragen:** Wochenraster (08–24 Uhr, stundenweise). Stunden antippen, ein Tipp auf den Tag markiert den ganzen Tag, mit den Pfeilen blättert sie bis zu 26 Wochen weiter. Vergangene Stunden sind gesperrt. Am Computer geht auch Ziehen mit der Maus und Bedienung per Pfeiltasten und Leertaste.
+2. **Aktivität wählen:** Für jede zusammenhängende Zeit wählt sie, worauf sie am meisten Lust hat (oder „Egal“, „Überrasch mich“, eine eigene Idee). Ist eine Aktivität länger als die Zeit, erscheint ein Hinweis.
+3. **Absenden:** Zusammenfassung, optionale Nachricht, „An Moritz senden“.
+4. Danach sieht sie „Deine Zeiten sind bei Moritz angekommen“ und kann sie ändern, bis Moritz einen Termin festlegt. Steht das Treffen, erscheint die Bestätigung mit „In Kalender übernehmen“ (.ics). Der Stand bleibt beim Neuladen und auf anderen Geräten erhalten.
 
 ## Benachrichtigungen per E-Mail (optional)
 
@@ -83,54 +83,51 @@ Status je Benachrichtigung: *wartet auf Versand* → *wird gesendet* → *vom Ma
 
 ## Demodaten
 
-Demodaten sind fiktiv und mit `is_demo` markiert. Serverseitig ist erzwungen, dass Demo-Termine **nur der Demo-Einladung** angezeigt werden, nie der echten.
+Demodaten sind fiktiv: eine eigene Demo-Einladung (`is_demo`) mit erfundenen freien Zeiten von Lara. Echte Daten bleiben getrennt.
 - Einspielen: `supabase/demo_seed.sql` im SQL Editor ausführen. Die Ausgabe enthält den Demo-Link (`<pages-url>/#<token>`). Laras Seite zeigt dann unten „DEMOMODUS“.
-- In der Verwaltung zeigt der Schalter **„Demomodus“** die Demo-Termine und die Demo-Einladung.
+- In der Verwaltung zeigt der Schalter **„Demomodus“** die Demo-Einladung mit ihren Zeiten.
 - Entfernen: `supabase/demo_remove.sql` ausführen.
 - Am saubersten testest du in einem zweiten, separaten Supabase-Projekt.
 
 ## Sicherheit & Datenschutz
 - Alle Tabellen haben RLS ohne Policies, es gibt also keinen direkten Zugriff über die API. Lara nutzt nur `guest_*`-Funktionen mit ihrem Token, die Verwaltung nur `admin_*`-Funktionen. Diese prüfen serverseitig die Supabase-Anmeldung **und** den Eintrag in `admin_users`.
 - Einladungstoken haben 244 Bit kryptografischen Zufall, sind widerrufbar und stehen nicht im Code. Laras Link trägt den Token im `#`-Teil. Dieser Teil wird nie an einen Server übertragen und landet daher nicht in Server-Logs oder im Referrer.
-- Abschluss: Transaktion mit Zeilensperre, Idempotenzschlüssel, erneute Prüfung der Freigabe unmittelbar vor dem Speichern und ein Unique-Index (höchstens ein aktives Treffen pro Einladung).
+- Festlegen: Transaktion mit Zeilensperre auf die Einladung, erneute Prüfung von Laras Zeit direkt vor dem Speichern und ein Unique-Index (höchstens ein aktives Treffen pro Einladung). Lara kann ihre Zeiten nach dem Festlegen nicht mehr ändern.
 - Zeiten werden als eindeutige Zeitpunkte (`timestamptz`) gespeichert und in Europe/Berlin angezeigt, unabhängig von der Zeitzone des Geräts. Die .ics-Datei nutzt UTC. Uhrzeiten, die es wegen der Zeitumstellung nicht gibt, werden abgelehnt.
 - Keine Tracker, keine externen Skripte, eine strikte Content-Security-Policy. Der Browser-Speicher hält nur einen Entwurf und die Admin-Sitzung.
 
 ## Tests
 
-Automatisierte Tests (`tests/test_logic.py`, 33 Fälle) prüfen die Datenbanklogik gegen ein echtes Postgres:
+Automatisierte Tests (`tests/test_logic.py`, 27 Fälle) prüfen die Datenbanklogik gegen ein echtes Postgres (alle Migrationen der Reihe nach):
 ```
 pip install -r requirements-dev.txt
-set TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres     (PowerShell: $env:TEST_DATABASE_URL="…")
+export TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres
 pytest -q
 ```
-Lokales Postgres z. B. über `supabase start` (Docker) oder eine normale PostgreSQL-Installation (Version 15 oder neuer). Ohne `TEST_DATABASE_URL` werden die Tests übersprungen.
+Lokales Postgres z. B. über `supabase start` (Docker), eine normale PostgreSQL-Installation (Version 15 oder neuer) oder `pip install pgserver`. Ohne `TEST_DATABASE_URL` werden die Tests übersprungen.
 
-### Prüfübersicht
+### Prüfübersicht (Stand 29.11.2026)
 
 | Fall | Wie geprüft | Ergebnis |
 |---|---|---|
-| Smartphone: Überschrift + Terminauswahl direkt | UI-Test, Edge 390×844 (Mock-Backend) | ✅ bestanden |
-| Mehrere Termine + Aktivitäten → nur passende Kombinationen | UI-Test ✅ · DB-Test `test_only_fitting…` | ⏳ DB-Test nicht ausgeführt* |
-| Aktivität länger als Zeitfenster → nicht angeboten, serverseitig abgelehnt | DB-Test `test_too_long…` | ⏳* |
-| „Überrasch mich“ konkret und stabil | UI-Test ✅ · DB-Test `test_surprise…` | ⏳* |
-| Eigener Vorschlag → offen, keine Zusage | DB-Test `test_custom_idea…` | ⏳* |
-| Festlegen → genau ein Termin, gleiche Details überall | UI-Test ✅ · DB-Test | ⏳* |
-| Zwei gleichzeitige Abschlussanfragen | DB-Test mit 6 parallelen Verbindungen | ⏳* |
-| Termin während Laras Auswahl deaktiviert | DB-Test `test_slot_deactivated…` | ⏳* |
-| Neuladen / zweites Gerät | DB-Test (Zustand aus DB) | ⏳* |
-| E-Mail nicht eingerichtet / Versand scheitert | DB-Test `test_email_status_flow…` · UI zeigt „nicht eingerichtet“ ✅ | ⏳* |
-| Sommer-/Winterzeit | UI-Anzeige ✅ · .ics mit `icalendar` geparst ✅ · DB-Test | ⏳* |
-| Keine Termine / keine Kombination → Leerzustand + eigener Vorschlag | UI umgesetzt, DB-Test | ⏳* |
-| Ungültiger/widerrufener Token | UI ohne Token ✅ · DB-Test | ⏳* |
-| Verwaltung ohne Anmeldung | UI-Test (nur Login-Formular) ✅ · DB-Test Rechte | ⏳* |
-| Tastatur, Fokus, nicht nur Farbe | UI-Test (Leertaste, Fokusrahmen, ✓-Symbol) | ✅ |
+| Zeiten speichern, ersetzen, neu laden / zweites Gerät | DB-Tests `test_save_windows…`, `test_saving_replaces…` | ✅ |
+| Ungültige Zeiten (Vergangenheit, Ende vor Beginn, Überschneidung, Zeitumstellung, > 1 Jahr) | DB-Test `test_window_validation` | ✅ |
+| Eigene Idee braucht Text, deaktivierte Aktivität abgelehnt | DB-Tests | ✅ |
+| Benachrichtigung an Moritz nach dem Senden | DB-Test + UI-Test | ✅ |
+| Bestätigen nur innerhalb von Laras Zeit, höchstens ein Treffen | DB-Tests, davon einer mit 6 parallelen Verbindungen | ✅ |
+| Lara ersetzt Zeiten, während Moritz bestätigt | DB-Test `test_confirm_replaced_window…` | ✅ |
+| Aufheben, neue Abstimmung, Zurücksetzen | DB-Tests | ✅ |
+| Änderung durch Moritz → Vorschlag; nur Treffpunkt → sofort | DB-Test | ✅ |
+| Sommer-/Winterzeit | DB-Test | ✅ |
+| Ungültiger/widerrufener Token, Rechte ohne Anmeldung | DB-Tests | ✅ |
+| E-Mail nicht eingerichtet / Versand scheitert | DB-Test `test_email_status_flow…` | ✅ |
+| Smartphone 390 px: Raster ohne seitliches Scrollen, Antippen, ganzer Tag, Wochenwechsel, Zurück behält Angaben, Senden, Neuladen | Browser-Test (Chromium, echte Seiten, RPCs gegen lokales Postgres mit echter Migration), 48 Prüfungen | ✅ |
+| Tastatur (Pfeiltasten, Leertaste), Ziehen mit der Maus | Browser-Test Desktop | ✅ |
+| Verwaltung: Zeiten sehen, Termin festlegen, außerhalb abgelehnt, Lara sieht Treffen | Browser-Test | ✅ |
 
-\* Die Datenbanktests sind geschrieben, aber noch nicht gegen ein echtes Postgres gelaufen. Auf dem Entwicklungsrechner stand keines zur Verfügung. Bitte vor dem ersten echten Einsatz einmal `pytest` ausführen oder die Migration in Supabase einspielen und den Demo-Ablauf durchklicken.
-
-Noch offen: ein Test auf einem echten iPhone (Import der .ics-Datei über Safari) und der echte E-Mail-Versand über Resend.
+Noch offen: ein Test auf einem echten iPhone (Raster bedienen, Import der .ics-Datei über Safari) und der echte E-Mail-Versand über Resend.
 
 ## Grenzen dieser Version
-- Ein fester Beginn pro freigegebener Zeit, keine freie Startzeitsuche in großen Zeitfenstern.
+- Das Raster arbeitet stundenweise von 08 bis 24 Uhr. Moritz kann beim Festlegen aber minutengenau innerhalb von Laras Zeit wählen.
 - Keine automatische Kalendersynchronisation. Nach Änderungen muss die .ics-Datei neu importiert werden.
-- Keine Recherche von Öffnungszeiten, Kinovorstellungen oder Tickets. Was angeboten wird, legt ausschließlich Moritz fest.
+- Keine Recherche von Öffnungszeiten, Kinovorstellungen oder Tickets.
