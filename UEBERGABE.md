@@ -68,8 +68,10 @@ requirements-dev.txt         pytest, psycopg[binary]
 - Admin-Benutzer existiert in Auth (bestätigt). Eintrag in `admin_users` musste der Nutzer per SQL Editor machen, da `service_role` keinen Tabellenzugriff hat. **Ob er das ausgeführt hat, ist unbestätigt** – prüfen: Anmeldung unter admin.html zeigt sonst „Dieses Konto hat keinen Verwaltungszugang“. SQL dafür: `insert into admin_users (user_id) select id from auth.users where email = '<admin-mail>' on conflict do nothing;` (Mail nicht ins Repo).
 - Umbau auf „Lara trägt Zeiten ein“ (siehe Ziel). Geprüft: 27/27 DB-Tests, Browser-Test 48 Prüfungen (Chromium über Playwright, echte Seiten, RPCs gegen lokales Postgres mit echter Migration; Skript liegt nicht im Repo).
 
+- Umbau live: Migration `20261130000000_guest_availability.sql` eingespielt (beide Migrationen remote = lokal), Commit `e6e9a61` gepusht, Pages gebaut. Live-Kurztest: neue Funktion antwortet, alte `guest_finalize` ist weg, Admin-Funktion und Tabelle ohne Login gesperrt.
+
 ### Offen
-- Umbau-Migration `20261130000000_guest_availability.sql` live einspielen und Frontend pushen (immer zusammen, sonst passen Seite und Datenbank nicht zueinander) – siehe Git-Log, ob schon passiert.
+- Admin-Zugang bestätigen (siehe oben), dann Einladung erstellen und Link an Lara.
 - Kurztest live: Lara-Link öffnen, Zeiten senden, in der Verwaltung festlegen.
 - Test auf echtem iPhone, optional E-Mail (Resend) einrichten.
 
