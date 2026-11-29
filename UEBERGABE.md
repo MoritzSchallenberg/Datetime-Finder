@@ -69,7 +69,8 @@ requirements-dev.txt         pytest, psycopg[binary]
 - ✅ **.ics-Dateien:** mit der Bibliothek `icalendar` geprüft, Sommer- und Winterzeit korrekt (jeweils 17:00 Uhr Berliner Zeit).
 - ✅ **Datenbanktests:** 33/33 bestanden (29.11.2026, Linux-Rechner, lokales PostgreSQL 16.2 über das pip-Paket `pgserver`). Die Migration ließ sich fehlerfrei einspielen. Der einzige Fehler steckte in den Tests selbst: `test_activity_admin_crud_and_reorder` und `test_activity_edit_does_not_change_confirmed_meeting` veränderten die Aktivitäten dauerhaft, und 10 andere Tests schlugen deshalb fehl. Behoben in `tests/conftest.py`: Der Ausgangsstand der Aktivitäten wird gesichert und vor jedem Test wiederhergestellt. Die Suite lief stabil 6-mal, darunter einmal in umgekehrter Reihenfolge.
 - ⏳ **Offen:** Kalender-Import auf einem echten iPhone, echter E-Mail-Versand.
-- ❌ **Noch nicht passiert:** kein Push nach GitHub, kein Supabase-Projekt verknüpft. Auf dem alten Rechner war kein Git installiert. **Neuer Rechner (Linux): `git` und `gh` sind installiert, `gh` ist als MoritzSchallenberg angemeldet.** Die Supabase CLI fehlt noch (unter Linux geht auch `npx supabase …`).
+- ✅ **GitHub:** Code auf `main` gepusht (29.11.2026), GitHub Pages aus `main` mit Ordner `/docs` ist aktiv, beide Seiten antworten mit 200. Die Seiten zeigen „noch nicht eingerichtet“, bis `config.js` befüllt ist.
+- ❌ **Noch nicht passiert:** kein Supabase-Projekt verknüpft. Auf dem Linux-Rechner fehlt noch die Supabase CLI (`npx supabase …` geht auch).
 
 ## Nächste Schritte
 
@@ -97,8 +98,8 @@ requirements-dev.txt         pytest, psycopg[binary]
     ```
 
 **Danach durch Claude (jeweils nach Freigabe des Nutzers):**
-1. Repo verknüpfen, committen und pushen. Vorher prüfen, ob das Repo leer ist.
-2. GitHub Pages auf `main`, Ordner `/docs` stellen (`gh api` oder per Hand in den Settings).
+1. ~~Repo verknüpfen, committen und pushen.~~ Erledigt.
+2. ~~GitHub Pages auf `main`, Ordner `/docs` stellen.~~ Erledigt.
 3. Supabase verknüpfen und die Migration einspielen:
    ```
    supabase link --project-ref <ref>
