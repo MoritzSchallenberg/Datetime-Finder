@@ -19,7 +19,7 @@ Eine Web-App, in der Lara über einen persönlichen Link in einem **Wochenraster
 - Ticketkarte mit Countdown, Nachricht von Moritz, Zusatz („danach etwas trinken“), Zusatztext aus Einstellungen.
 - Verwaltung: Katalogpflege, Freigaben, Vorschau (`index.html?vorschau`, nutzt Admin-Sitzung, sendet nichts), „Passt das?“-Tabelle, Einstellungen (Ticket-Text, Stunden, Schnellauswahl).
 - Migration `20261201000000_wishes_catalog.sql` mit Sicherung `_backup_v3_*` und Altdaten-Umwandlung. Kein Docker → `supabase db dump` geht nicht, daher die Sicherung in der Migration.
-- Geprüft lokal: 36 DB-Tests, 84 Browser-Prüfungen (Skript im Scratchpad, nicht im Repo). **Live noch nicht eingespielt** (siehe „Offen“).
+- Geprüft lokal: 36 DB-Tests, 84 Browser-Prüfungen (Skript im Scratchpad, nicht im Repo). Live eingespielt am 29.11.2026.
 
 ## Entscheidungen
 - **Hosting:** Die Oberfläche läuft auf **GitHub Pages**, Daten und Logik in **Supabase** (Postgres). Der Nutzer wollte eine GitHub Page. Weil Pages keinen Server hat, kam Supabase dazu.
@@ -81,7 +81,7 @@ requirements-dev.txt         pytest, psycopg[binary]
 - Umbau live: Migration `20261130000000_guest_availability.sql` eingespielt (beide Migrationen remote = lokal), Commit `e6e9a61` gepusht, Pages gebaut. Live-Kurztest: neue Funktion antwortet, alte `guest_finalize` ist weg, Admin-Funktion und Tabelle ohne Login gesperrt.
 
 ### Offen
-- **Chat 4:** Migration `20261201000000_wishes_catalog.sql` live einspielen (`npx supabase db push --remote --yes`) und Frontend pushen – immer zusammen. Danach Vorschau in der Verwaltung öffnen und kurz durchklicken.
+- **Chat 4 ist live** (Migration eingespielt, alle drei Migrationen remote = lokal; Commit `37ff4e4` gepusht, Pages gebaut). Live-Kurztest: neue Funktion antwortet, alte Signatur weg, Vorschau und Sicherungstabellen ohne Login gesperrt. Offen: Vorschau/Ablauf live durch den Nutzer durchklicken, echtes Handy testen.
 - Admin-Zugang bestätigen (siehe oben), dann Einladung erstellen und Link an Lara.
 - Kurztest live: Lara-Link öffnen, Zeiten senden, in der Verwaltung festlegen.
 - Test auf echtem iPhone, optional E-Mail (Resend) einrichten.
