@@ -2,7 +2,7 @@
 // Prüfung gegen admin_users in jeder admin_*-Funktion.
 (function () {
   "use strict";
-  const { h, clear, cfg, fmtDate, fmtRange, fmtStamp, localParts, ApiError } = DT;
+  const { h, clear, cfg, icon, ICONS, CATEGORIES, fmtDate, fmtRange, fmtStamp, localParts, ApiError } = DT;
   const root = document.getElementById("root");
   const toastEl = document.getElementById("toast");
   const SESSION_KEY = "datetool-admin-session";
@@ -131,7 +131,7 @@
         h("div", { class: "btns" }, demoToggle, h("button", { class: "btn small", type: "button", onclick: logout }, "Abmelden"))),
       A.demo ? h("p", { class: "callout" }, "DEMOMODUS: Du siehst die Demo-Einladung mit fiktiven Zeiten. Echte Daten sind getrennt.") : null,
       h("nav", { class: "nav", "aria-label": "Bereiche" },
-        [["notifs", "Benachrichtigungen"], ["invite", "Einladung"], ["status", "Laras Zeiten"], ["activities", "Aktivitäten"], ["settings", "Einstellungen"]]
+        [["notifs", "Benachrichtigungen"], ["invite", "Einladung"], ["status", "Laras Wünsche"], ["activities", "Aktivitäten"], ["settings", "Einstellungen"]]
           .map(([id, t]) => h("a", { href: "#" + id }, t))),
       SECTIONS.map((id) => h("section", { class: "panel", id, "aria-live": id === "notifs" ? "polite" : null }))]);
   }
@@ -213,9 +213,15 @@
     const base = location.origin + location.pathname.replace(/admin\.html$/, "");
     return `${base}#${token}`;
   }
+  function previewLink() {
+    const base = location.origin + location.pathname.replace(/admin\.html$/, "");
+    return `${base}index.html?vorschau${A.demo ? "=demo" : ""}`;
+  }
   function inviteSection() {
     const inv = A.data.invitation;
-    const frag = h("div", {}, h("h2", {}, `Einladung für ${guest()}`));
+    const frag = h("div", {}, h("div", { class: "item-head" }, h("h2", {}, `Einladung für ${guest()}`),
+      h("a", { class: "btn small", href: previewLink(), target: "_blank", rel: "noopener" }, icon("sparkle", "tiny"), " Vorschau ansehen")),
+      h("p", { class: "hint" }, `Die Vorschau zeigt, wie ${guest()} die Einladung mit dem aktuellen Katalog und den Freigaben sieht. Dort wird nichts gespeichert oder gesendet.`));
     if (!inv) {
       frag.append(h("p", { class: "hint" }, "Noch keine Einladung vorhanden."),
         h("button", { class: "btn primary", type: "button", onclick: () => act(() => call("admin_create_invitation", { p_demo: A.demo }), "Einladung erstellt.") }, "Einladung erstellen"));
@@ -234,7 +240,7 @@
     } else {
       frag.append(h("p", { class: "callout" }, "Kein gültiger Link. Erzeuge einen neuen."));
     }
-    frag.append(h("div", { class: "btns", style: null },
+    frag.append(h("div", { class: "btns left" },
       h("button", { class: "btn small", type: "button", onclick: () => {
         if (confirm("Neuen Link erzeugen? Der bisherige Link funktioniert dann nicht mehr. Laras Angaben bleiben erhalten.")) act(() => call("admin_replace_link", { p_demo: A.demo }), "Neuer Link erzeugt. Bitte erneut kopieren.");
       } }, "Neuen Link erzeugen"),
@@ -242,16 +248,40 @@
         act(() => call("admin_set_invitation_status", { p_demo: A.demo, p_status: active ? "disabled" : "active" }), active ? "Einladung deaktiviert." : "Einladung aktiviert.") },
         active ? "Deaktivieren" : "Aktivieren"),
       h("button", { class: "btn small danger", type: "button", onclick: () => {
-        if (confirm("Einladung zurücksetzen? Auswahl und Vorschläge werden gelöscht, ein festgelegtes Treffen wird aufgehoben.")) act(() => call("admin_reset_invitation", { p_demo: A.demo }), "Einladung zurückgesetzt.");
+        if (confirm("Einladung zurücksetzen? Laras Zeiten und Wünsche werden gelöscht, ein festgelegtes Treffen wird aufgehoben.")) act(() => call("admin_reset_invitation", { p_demo: A.demo }), "Einladung zurückgesetzt.");
       } }, "Zurücksetzen")));
     if (inv.guest_notice) frag.append(h("p", { class: "hint" }, `Hinweis, den ${guest()} gerade sieht: „${inv.guest_notice}“`));
+
+    // Freigaben für saisonale / veranstaltungsabhängige Aktivitäten
+    const needs = A.data.activities.filter((a) => a.requires_release);
+    const released = new Set(inv.released_activity_ids || []);
+    const form = h("form", { class: "inline-form", onsubmit: (e) => {
+      e.preventDefault();
+      const ids = [...form.querySelectorAll("input[name=rel]:checked")].map((x) => Number(x.value));
+      act(() => call("admin_set_released", { p_demo: A.demo, p_ids: ids }), "Freigaben gespeichert.");
+    } },
+      h("h3", {}, "Freigaben für diese Einladung"),
+      h("p", { class: "hint" }, `Diese Aktivitäten hängen von Saison oder Veranstaltung ab. ${guest()} sieht sie nur, wenn du sie hier freigibst. Termine, Preise oder Reservierungen prüfst du selbst.`),
+      needs.length ? h("div", { class: "checks" }, needs.map((a) => h("label", { class: "check" },
+        h("input", { type: "checkbox", name: "rel", value: String(a.id), checked: released.has(a.id) }),
+        `${a.name}${a.active ? "" : " (deaktiviert)"}${a.available_from || a.available_until ? ` · ${seasonText(a)}` : ""}`)))
+        : h("p", { class: "sub" }, "Keine Aktivität braucht gerade eine Freigabe. Das stellst du bei der Aktivität ein."),
+      needs.length ? h("div", { class: "btns left" }, h("button", { class: "btn small primary", type: "submit" }, "Freigaben speichern")) : null);
+    frag.append(form);
     return frag;
   }
+  function seasonText(a) {
+    const f = (ds) => ds ? `${Number(ds.slice(8, 10))}.${ds.slice(5, 7)}.${ds.slice(0, 4)}` : "";
+    if (a.available_from && a.available_until) return `${f(a.available_from)}–${f(a.available_until)}`;
+    if (a.available_from) return `ab ${f(a.available_from)}`;
+    if (a.available_until) return `bis ${f(a.available_until)}`;
+    return "";
+  }
 
-  // ----- Laras Zeiten -----
+  // ----- Laras Zeiten und Wünsche -----
   function statusSection() {
     const d = A.data;
-    const frag = h("div", {}, h("h2", {}, `${guest()}s Zeiten`));
+    const frag = h("div", {}, h("h2", {}, `${guest()}s Zeiten und Wünsche`));
     if (!d.invitation) { frag.append(h("p", { class: "hint" }, "Noch keine Einladung.")); return frag; }
 
     if (d.meeting) frag.append(meetingBlock(d.meeting));
@@ -265,16 +295,17 @@
     const av = d.availability || { windows: [] };
     const upcoming = av.windows.filter((w) => !w.past);
     if (!av.updated_at) {
-      frag.append(h("p", { class: "hint" }, `${guest()} hat noch keine Zeiten eingetragen. Schick ihr den Link aus „Einladung“.`));
+      frag.append(h("p", { class: "hint" }, `${guest()} hat noch nichts geschickt. Schick ihr den Link aus „Einladung“.`));
     } else {
-      frag.append(h("p", { class: "meta" }, "Zuletzt aktualisiert: " + fmtStamp(av.updated_at)));
-      if (av.message) frag.append(h("p", {}, "Nachricht: ", h("em", {}, `„${av.message}“`)));
+      frag.append(h("p", { class: "meta" }, `Zuletzt aktualisiert: ${fmtStamp(av.updated_at)}`, av.version > 1 ? ` · aktualisierte Antwort (Version ${av.version})` : ""));
+      if (av.message) frag.append(h("p", {}, icon("message", "tiny"), " Nachricht: ", h("em", {}, `„${av.message}“`)));
+      if (av.drink_wish) frag.append(h("p", {}, h("span", { class: "badge" }, icon("drink", "tiny"), " Danach gern noch etwas trinken")));
       if (!d.meeting) frag.append(h("p", { class: "hint" }, `Wähle eine Zeit aus und lege das Treffen fest. ${guest()} sieht es danach sofort auf ihrer Seite.`));
       if (!upcoming.length) frag.append(h("p", { class: "callout" }, `Alle Zeiten von ${guest()} liegen in der Vergangenheit.`));
       for (const w of upcoming) frag.append(windowBlock(w, !d.meeting));
       const past = av.windows.filter((w) => w.past);
       if (past.length) frag.append(h("details", {}, h("summary", {}, `Vergangene Zeiten (${past.length})`),
-        past.map((w) => h("p", { class: "meta" }, `${fmtDate(w.start)}, ${w.local_start}–${w.local_end} Uhr · ${wishLabel(w)}`))));
+        past.map((w) => h("p", { class: "meta" }, `${fmtDate(w.start)}, ${w.local_start}–${w.local_end} Uhr · ${wishText(w)}`))));
     }
 
     const done = d.proposals.filter((p) => p.status !== "open");
@@ -289,52 +320,103 @@
     return frag;
   }
 
-  function wishLabel(w) {
-    if (w.activity_kind === "custom") return `Wunsch: ✏️ ${w.custom_text}`;
-    if (w.activity_name) return `Wunsch: ${w.icon ? w.icon + " " : ""}${w.activity_name}`;
-    return "Aktivität egal";
+  function wishText(w) {
+    const parts = [];
+    if (w.mode === "open") parts.push("offen für alles");
+    if (w.mode === "surprise") parts.push(w.wishes.length ? "Überraschung aus den Wünschen" : "Überrasch mich");
+    for (const x of w.wishes) parts.push((x.favorite ? "★ " : "") + x.name);
+    if (w.custom_text) parts.push("Idee: " + w.custom_text);
+    return parts.join(", ") || "–";
   }
-
   function addMinutes(hhmm, mins) {
     const [hh, mm] = hhmm.split(":").map(Number);
     const t = Math.min(hh * 60 + mm + mins, 24 * 60);
     return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
   }
   const toMin = (hhmm) => { const [hh, mm] = hhmm.split(":").map(Number); return hh * 60 + mm; };
+  const timeInput = (t) => (t === "24:00" ? "23:59" : t);
+
+  // Was passt wirklich? Dauer gegen Fenster, Freigabe/Aktiv/Saison.
+  function fitRows(w) {
+    if (w.mode === "surprise" && !w.wishes.length || w.mode === "open") {
+      const cand = A.data.activities.filter((a) => a.active && (!a.requires_release || (A.data.invitation.released_activity_ids || []).includes(a.id))
+        && (!a.available_from || w.local_date >= a.available_from) && (!a.available_until || w.local_date <= a.available_until));
+      return cand.map((a) => ({ id: a.id, name: a.name, icon: a.icon, duration_min: a.duration_min, location: a.location, favorite: false,
+        fits: !a.duration_min || a.duration_min <= w.minutes, offered: true, candidate: true }));
+    }
+    return w.wishes;
+  }
+  function fitTable(w) {
+    const rows = fitRows(w);
+    if (!rows.length) return null;
+    const candidates = rows.some((r) => r.candidate);
+    const shown = candidates ? rows.filter((r) => r.fits) : rows;
+    return h("details", { open: !candidates },
+      h("summary", {}, candidates ? `Infrage kommen (${shown.length} passen in ${w.minutes} Min.)` : `Passt das? (${rows.filter((r) => r.fits && r.offered).length} von ${rows.length})`),
+      h("table", { class: "fit" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Aktivität"), h("th", {}, "Dauer"), h("th", {}, "Ergebnis"))),
+        h("tbody", {}, shown.map((r) => h("tr", {},
+          h("td", {}, r.favorite ? "★ " : "", r.name),
+          h("td", {}, r.duration_min ? `ca. ${r.duration_min} Min.` : "offen"),
+          h("td", { class: r.fits && r.offered ? "ok" : "no" },
+            !r.offered ? "✕ nicht freigegeben/aktiv" : r.fits ? "✓ passt" : `⚠ länger als ${w.minutes} Min.`))))));
+  }
 
   function windowBlock(w, canConfirm) {
     const key = "w" + w.id;
+    const tags = [];
+    if (w.mode === "open") tags.push(h("span", { class: "badge" }, icon("open", "tiny"), " offen für alles"));
+    if (w.mode === "surprise") tags.push(h("span", { class: "badge rose" }, icon("surprise", "tiny"), w.wishes.length ? " Überraschung aus den Wünschen" : " Überrasch mich"));
+    for (const x of w.wishes) tags.push(h("span", { class: "badge" + (x.favorite ? " warn" : x.offered ? " rose" : " off") }, x.favorite ? "★ " : "", x.name, x.fits ? "" : " ⚠"));
+    if (w.custom_text) tags.push(h("span", { class: "badge rose" }, icon("pencil", "tiny"), " ", w.custom_text));
     const box = h("div", { class: "item" },
       h("div", { class: "item-head" },
-        h("strong", {}, `${fmtDate(w.start)}, ${w.local_start}–${w.local_end} Uhr`),
+        h("strong", {}, `${fmtDate(w.start)}, ${w.local_start}–${w.local_end} Uhr`, h("span", { class: "meta" }, ` · ${w.minutes} Min.`)),
         canConfirm ? h("button", { class: "btn small primary", type: "button", onclick: () => { A.open[key] = !A.open[key]; mount("status", statusSection()); } }, A.open[key] ? "Schließen" : "Termin daraus machen …") : null),
-      h("p", { class: "meta" }, wishLabel(w)));
+      h("div", { class: "checks" }, tags),
+      fitTable(w));
     if (canConfirm && A.open[key]) box.append(confirmForm(w));
     return box;
   }
 
   function confirmForm(w) {
-    const act0 = A.data.activities.find((a) => a.id === w.activity_id);
-    const concrete = act0 && act0.kind === "concrete" ? act0 : null;
-    const winMins = toMin(w.local_end) - toMin(w.local_start);
-    const dur = concrete && concrete.duration_min ? Math.min(concrete.duration_min, winMins) : Math.min(120, winMins);
-    const name = concrete ? concrete.name : w.activity_kind === "custom" ? w.custom_text : "";
+    const rows = fitRows(w).filter((r) => r.fits && r.offered);
+    const pick = rows.find((r) => r.favorite) || rows[0] || null;
+    const name = pick ? pick.name : (w.custom_text || "");
+    const pickDur = pick && pick.duration_min ? pick.duration_min : 120;
+    const drinkMins = 30;
+    // Ende = Beginn + Dauer (+ Zusatz), höchstens Laras Fensterende.
+    const computeEnd = (start, mins) => { const end = addMinutes(start, mins); return toMin(end) > toMin(w.local_end) ? w.local_end : end; };
+    const refreshEnd = () => {
+      const a = A.data.activities.find((x) => x.name === val(form, "activity").trim());
+      const dur = (a && a.duration_min) || pickDur;
+      const extra = form.elements.drink && form.elements.drink.checked ? Number(val(form, "drinkmins")) || drinkMins : 0;
+      form.elements.end.value = timeInput(computeEnd(val(form, "start"), dur + extra));
+    };
     const form = h("form", { class: "inline-form", onsubmit: (e) => {
       e.preventDefault();
       const nm = val(form, "activity").trim();
-      const match = A.data.activities.find((a) => a.kind === "concrete" && a.name === nm);
+      const match = A.data.activities.find((a) => a.name === nm);
+      const withDrink = form.elements.drink && form.elements.drink.checked;
+      const dm = withDrink ? Number(val(form, "drinkmins")) || drinkMins : 0;
       act(() => call("admin_confirm_window", { p_window_id: w.id, p_date: w.local_date, p_start: val(form, "start"), p_end: val(form, "end"),
-        p_activity_id: match ? match.id : null, p_activity_name: nm, p_location: val(form, "location") }),
+        p_activity_id: match ? match.id : null, p_activity_name: nm, p_location: val(form, "location"),
+        p_host_note: val(form, "note"), p_addon_text: withDrink ? `Danach noch etwas trinken (ca. ${dm} Min.)` : "" }),
         `Treffen festgelegt. ${guest()} sieht es jetzt auf ihrer Seite.`);
     } },
-      h("p", { class: "hint" }, `Innerhalb von ${w.local_start}–${w.local_end} Uhr hat ${guest()} Zeit.` + (w.activity_kind === "surprise" ? " Sie wünscht sich eine Überraschung – such etwas aus." : "")),
+      h("p", { class: "hint" }, `Innerhalb von ${w.local_start}–${w.local_end} Uhr hat ${guest()} Zeit. Das Ende (inklusive Zusatz) muss in dieser Zeit liegen.`),
       h("div", { class: "grid2" },
         input("start", "Beginn", { type: "time", value: w.local_start, min: w.local_start, required: true }),
-        input("end", "Ende", { type: "time", value: addMinutes(w.local_start, dur) === "24:00" ? "23:59" : addMinutes(w.local_start, dur), required: true })),
-      input("activity", "Aktivität", { type: "text", value: name, list: "dl-w" + w.id, required: true, maxlength: "80" }),
+        input("end", "Ende", { type: "time", value: timeInput(computeEnd(w.local_start, pickDur)), required: true })),
+      input("activity", "Aktivität", { type: "text", value: name, list: "dl-w" + w.id, required: true, maxlength: "80", onchange: () => refreshEnd() }),
       activityDatalist("dl-w" + w.id),
-      input("location", "Treffpunkt (optional)", { type: "text", value: (concrete && concrete.location) || "", maxlength: "200" }),
-      h("div", { class: "btns" }, h("button", { class: "btn small primary", type: "submit" }, "Treffen festlegen")));
+      input("location", "Treffpunkt (optional)", { type: "text", value: (pick && pick.location) || "", maxlength: "200" }),
+      input("note", `Kurze Nachricht an ${guest()} auf der Terminkarte (optional)`, { type: "text", maxlength: "300" }),
+      A.data.availability && A.data.availability.drink_wish ? h("div", { class: "grid2" },
+        h("label", { class: "check" }, h("input", { type: "checkbox", name: "drink", onchange: () => refreshEnd() }), `${guest()}s Wunsch einplanen: danach noch etwas trinken`),
+        input("drinkmins", "Dauer des Zusatzes (Min.)", { type: "number", min: "10", max: "180", step: "5", value: String(drinkMins), onchange: () => refreshEnd() })) : null,
+      h("p", { class: "hint small" }, "Das Ende passt sich an Aktivität und Zusatz an, bleibt aber in ihrer Zeit. Du kannst es auch selbst ändern."),
+      h("div", { class: "btns left" }, h("button", { class: "btn small primary", type: "submit" }, "Treffen festlegen")));
     return form;
   }
 
@@ -346,7 +428,9 @@
         h("dt", {}, "Uhrzeit"), h("dd", {}, fmtRange(m.start, m.end)),
         h("dt", {}, "Aktivität"), h("dd", {}, m.activity_name),
         h("dt", {}, "Treffpunkt"), h("dd", {}, m.location || "noch offen"),
-        m.message ? [h("dt", {}, "Nachricht"), h("dd", {}, m.message)] : null,
+        m.addon_text ? [h("dt", {}, "Zusatz"), h("dd", {}, m.addon_text)] : null,
+        m.host_note ? [h("dt", {}, "Deine Nachricht"), h("dd", {}, m.host_note)] : null,
+        m.message ? [h("dt", {}, `Nachricht von ${guest()}`), h("dd", {}, m.message)] : null,
         h("dt", {}, "Version"), h("dd", {}, String(m.sequence)),
         m.change_note ? [h("dt", {}, "Hinweis"), h("dd", {}, m.change_note)] : null));
     const btns = h("div", { class: "btns" },
@@ -391,24 +475,38 @@
     return form;
   }
 
-  // ----- Aktivitäten -----
+  // ----- Aktivitäten (Katalog) -----
+  const ACT_ICONS = ICONS.filter((n) => !["heart", "star", "calendar", "clock", "pin", "message"].includes(n));
   function activityForm(a) {
-    const special = a && a.kind !== "concrete";
+    const cats = new Set(a ? a.categories : []);
     const form = h("form", { class: "inline-form", onsubmit: (e) => {
       e.preventDefault();
-      act(() => call("admin_save_activity", { p_id: a ? a.id : null, p_name: val(form, "name"), p_description: val(form, "description"), p_icon: val(form, "icon"),
-        p_duration_min: special ? null : Number(val(form, "duration")) || null, p_location: special ? "" : val(form, "location"),
-        p_default_allowed: a ? a.default_allowed : false, p_active: form.elements.active.checked }), "Aktivität gespeichert.");
+      const chosenIcon = form.querySelector("input[name=icon]:checked");
+      act(() => call("admin_save_activity", { p_id: a ? a.id : null, p_name: val(form, "name"), p_description: val(form, "description"),
+        p_icon: chosenIcon ? chosenIcon.value : "", p_duration_min: Number(val(form, "duration")) || null, p_location: val(form, "location"),
+        p_categories: [...form.querySelectorAll("input[name=cat]:checked")].map((x) => x.value),
+        p_requires_release: form.elements.release.checked, p_available_from: val(form, "from"), p_available_until: val(form, "until"),
+        p_active: form.elements.active.checked }), "Aktivität gespeichert.");
     } },
       h("div", { class: "grid2" },
         input("name", "Name", { type: "text", value: a ? a.name : "", required: true, maxlength: "60" }),
-        input("icon", "Symbol (optional)", { type: "text", value: a ? a.icon : "", maxlength: "8" })),
-      input("description", "Kurzbeschreibung", { type: "text", value: a ? a.description : "", maxlength: "200" }),
-      special ? null : h("div", { class: "grid2" },
-        input("duration", "Dauer (Minuten)", { type: "number", min: "5", max: "1440", step: "5", value: a ? a.duration_min : "", required: true }),
-        input("location", "Treffpunkt (optional)", { type: "text", value: a ? a.location : "", maxlength: "200" })),
+        input("duration", "Ungefähre Dauer (Minuten, wird als „ca.“ angezeigt)", { type: "number", min: "5", max: "1440", step: "5", value: a ? a.duration_min : "", required: true })),
+      input("description", "Kurzer Kartentext", { type: "text", value: a ? a.description : "", maxlength: "200" }),
+      h("fieldset", { class: "field" }, h("legend", {}, "Symbol"),
+        h("div", { class: "iconpick" }, ACT_ICONS.map((n) => h("label", { title: n },
+          h("input", { type: "radio", name: "icon", value: n, class: "sr-input", checked: (a ? a.icon : "sparkle") === n }),
+          h("span", { class: "act-ic" }, icon(n), h("span", { class: "sr-only" }, n)))))),
+      h("fieldset", { class: "field" }, h("legend", {}, "Kategorien (für die Filter)"),
+        h("div", { class: "checks" }, CATEGORIES.map(([k, label]) => h("label", { class: "check" },
+          h("input", { type: "checkbox", name: "cat", value: k, checked: cats.has(k) }), label)))),
+      input("location", "Treffpunkt (optional, nur wenn wirklich bekannt)", { type: "text", value: a ? a.location : "", maxlength: "200" }),
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "release", checked: a ? a.requires_release : false }),
+        "Saisonal/veranstaltungsabhängig: nur nach Freigabe in der Einladung anbieten"),
+      h("div", { class: "grid2" },
+        input("from", "Nur anbieten ab (optional)", { type: "date", value: a ? a.available_from : "" }),
+        input("until", "Nur anbieten bis (optional)", { type: "date", value: a ? a.available_until : "" })),
       h("label", { class: "check" }, h("input", { type: "checkbox", name: "active", checked: a ? a.active : true }), "Aktiv"),
-      h("div", { class: "btns" },
+      h("div", { class: "btns left" },
         h("button", { class: "btn small", type: "button", onclick: () => { A.open.act = null; mount("activities", activitySection()); } }, "Abbrechen"),
         h("button", { class: "btn small primary", type: "submit" }, "Speichern")));
     return form;
@@ -416,9 +514,10 @@
 
   function activitySection() {
     const list = A.data.activities;
-    const frag = h("div", {}, h("div", { class: "item-head" }, h("h2", {}, "Aktivitäten"),
+    const released = new Set((A.data.invitation && A.data.invitation.released_activity_ids) || []);
+    const frag = h("div", {}, h("div", { class: "item-head" }, h("h2", {}, `Aktivitäten (${list.filter((a) => a.active).length} aktiv)`),
       h("button", { class: "btn small primary", type: "button", onclick: () => { A.open.act = "new"; mount("activities", activitySection()); } }, "Aktivität hinzufügen")),
-      h("p", { class: "hint" }, "Bestätigte Treffen behalten ihre gespeicherten Details, auch wenn du hier etwas änderst."));
+      h("p", { class: "hint" }, `„Ich bin für alles offen“, „Überrasch mich“ und „Eigener Vorschlag“ bietet die Seite immer zusätzlich an. Änderungen hier verändern keine gespeicherten Antworten und keine festgelegten Treffen.`));
     if (A.open.act === "new") frag.append(activityForm(null));
     const move = (i, dir) => {
       const ids = list.map((a) => a.id);
@@ -427,16 +526,23 @@
       [ids[i], ids[j]] = [ids[j], ids[i]];
       act(() => call("admin_reorder_activities", { p_ids: ids }));
     };
+    const catName = Object.fromEntries(CATEGORIES);
     list.forEach((a, i) => {
-      const kind = a.kind === "surprise" ? "Überraschung (wählt aus konkreten Aktivitäten)" : a.kind === "custom" ? "Freitext" : `${a.duration_min} Min. · ${a.location ? "Treffpunkt: " + a.location : "Treffpunkt offen"}`;
       const el = h("div", { class: "item" },
-        h("div", { class: "item-head" }, h("strong", {}, `${a.icon ? a.icon + " " : ""}${a.name}`),
-          a.active ? h("span", { class: "badge" }, "aktiv") : h("span", { class: "badge off" }, "deaktiviert")),
-        h("p", { class: "meta" }, kind),
-        h("div", { class: "btns" },
-          h("button", { class: "btn small", type: "button", "aria-label": `${a.name} nach oben`, disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
-          h("button", { class: "btn small", type: "button", "aria-label": `${a.name} nach unten`, disabled: i === list.length - 1, onclick: () => move(i, 1) }, "↓"),
-          h("button", { class: "btn small", type: "button", onclick: () => { A.open.act = a.id; mount("activities", activitySection()); } }, "Bearbeiten")));
+        h("div", { class: "item-head" },
+          h("div", { class: "actrow" }, h("span", { class: "act-ic" }, icon(a.icon)), h("div", {}, h("strong", {}, a.name), h("p", { class: "meta" }, a.description || ""))),
+          h("div", { class: "checks" },
+            a.active ? h("span", { class: "badge" }, "aktiv") : h("span", { class: "badge off" }, "deaktiviert"),
+            a.requires_release ? h("span", { class: "badge " + (released.has(a.id) ? "rose" : "warn") }, released.has(a.id) ? "freigegeben" : "braucht Freigabe") : null)),
+        h("p", { class: "meta" }, `ca. ${a.duration_min} Min. · ${(a.categories || []).map((c) => catName[c]).join(", ") || "keine Kategorie"}`,
+          a.available_from || a.available_until ? ` · ${seasonText(a)}` : "", a.location ? ` · Treffpunkt: ${a.location}` : ""),
+        h("div", { class: "btns left" },
+          h("button", { class: "btn small icon-btn", type: "button", "aria-label": `${a.name} nach oben`, disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
+          h("button", { class: "btn small icon-btn", type: "button", "aria-label": `${a.name} nach unten`, disabled: i === list.length - 1, onclick: () => move(i, 1) }, "↓"),
+          h("button", { class: "btn small", type: "button", onclick: () => { A.open.act = A.open.act === a.id ? null : a.id; mount("activities", activitySection()); } }, "Bearbeiten"),
+          h("button", { class: "btn small", type: "button", onclick: () => act(() => call("admin_save_activity", { p_id: a.id, p_name: a.name, p_description: a.description, p_icon: a.icon,
+            p_duration_min: a.duration_min, p_location: a.location, p_categories: a.categories, p_requires_release: a.requires_release,
+            p_available_from: a.available_from, p_available_until: a.available_until, p_active: !a.active }), a.active ? "Deaktiviert." : "Aktiviert.") }, a.active ? "Deaktivieren" : "Aktivieren")));
       if (A.open.act === a.id) el.append(activityForm(a));
       frag.append(el);
     });
@@ -446,17 +552,34 @@
   // ----- Einstellungen -----
   function settingsSection() {
     const s = A.data.settings;
+    const ranges = [...(s.quick_ranges || [])];
+    while (ranges.length < 4) ranges.push({ label: "", from: "", to: "" });
     const form = h("form", { onsubmit: (e) => {
       e.preventDefault();
-      act(() => call("admin_save_settings", { p_extra_program: val(form, "extra"), p_email_enabled: form.elements.email.checked }), "Einstellungen gespeichert.");
+      const qr = [0, 1, 2, 3].map((i) => ({ label: val(form, "ql" + i).trim(), from: Number(val(form, "qf" + i)), to: Number(val(form, "qt" + i)) }))
+        .filter((r) => r.label);
+      act(() => call("admin_save_settings", { p_extra_program: val(form, "extra"), p_email_enabled: form.elements.email.checked,
+        p_ticket_note: val(form, "ticket"), p_quick_ranges: qr, p_day_start: Number(val(form, "dstart")), p_day_end: Number(val(form, "dend")) }), "Einstellungen gespeichert.");
     } },
-      input("extra", "Optionaler weiterer Programmpunkt (z. B. „danach noch ein Getränk“)", { type: "text", value: s.extra_program, maxlength: "120" }),
+      h("h3", {}, "Terminkarte"),
+      input("ticket", "Kurzer Zusatztext auf der fertigen Terminkarte (optional)", { type: "text", value: s.ticket_note, maxlength: "160", placeholder: "z. B. Ich freu mich!" }),
+      input("extra", "Optionaler weiterer Programmpunkt (z. B. „danach noch spazieren“)", { type: "text", value: s.extra_program, maxlength: "120" }),
       h("p", { class: "hint" }, "Leer lassen, wenn nichts angezeigt werden soll."),
+      h("h3", {}, "Zeitauswahl"),
+      h("div", { class: "grid2" },
+        input("dstart", "Erste angebotene Stunde", { type: "number", min: "0", max: "23", value: String(s.day_start), required: true }),
+        input("dend", "Angeboten bis (Uhr)", { type: "number", min: "1", max: "24", value: String(s.day_end), required: true })),
+      h("p", { class: "hint" }, "Schnellauswahl-Knöpfe (z. B. „Nachmittags 14–18“). „Ganzer Tag“ gibt es immer. Leere Zeilen werden ignoriert."),
+      ranges.map((r, i) => h("div", { class: "grid3" },
+        input("ql" + i, `Name ${i + 1}`, { type: "text", value: r.label, maxlength: "30" }),
+        input("qf" + i, "von (Uhr)", { type: "number", min: "0", max: "23", value: String(r.from) }),
+        input("qt" + i, "bis (Uhr)", { type: "number", min: "1", max: "24", value: String(r.to) }))),
+      h("h3", {}, "E-Mail"),
       h("label", { class: "check" }, h("input", { type: "checkbox", name: "email", checked: s.email_enabled }), "E-Mail-Versand ist eingerichtet (Edge Function + Secrets, siehe README)"),
       h("p", { class: "hint" }, s.email_enabled
         ? "Neue Benachrichtigungen werden zum Versand vorgemerkt. Als versendet gilt eine E-Mail erst, wenn der Mailanbieter sie angenommen hat."
         : "Es werden keine externen Nachrichten verschickt. Benachrichtigungen erscheinen nur hier."),
-      h("div", { class: "btns" }, h("button", { class: "btn small primary", type: "submit" }, "Speichern")));
+      h("div", { class: "btns left" }, h("button", { class: "btn small primary", type: "submit" }, "Speichern")));
     return h("div", {}, h("h2", {}, "Einstellungen"), form);
   }
 

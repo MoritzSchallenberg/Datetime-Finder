@@ -26,6 +26,25 @@
   }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
+  // ---------- Icons (lokales SVG-Set assets/icons.svg) ----------
+  const ICONS = ["minigolf", "study", "xmas", "walk", "cinema", "coffee", "brunch", "icecream", "cake", "cocoa",
+    "bowling", "billiards", "darts", "boardgame", "key", "skate", "museum", "book", "camera", "dinner",
+    "open", "surprise", "pencil", "heart", "star", "sparkle", "drink", "calendar", "clock", "pin", "message"];
+  const SVGNS = "http://www.w3.org/2000/svg";
+  function icon(name, cls) {
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("class", "ic" + (cls ? " " + cls : ""));
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const use = document.createElementNS(SVGNS, "use");
+    const known = ICONS.includes(name) || ["check", "x", "left", "right"].includes(name);
+    use.setAttribute("href", "assets/icons.svg#i-" + (known ? name : "sparkle"));
+    svg.append(use);
+    return svg;
+  }
+  // Kategorien für Filter und Verwaltung (Schlüssel wie in der Datenbank).
+  const CATEGORIES = [["gemuetlich", "Gemütlich"], ["spiel", "Spiel & Spaß"], ["draussen", "Draußen"], ["essen", "Essen & Trinken"]];
+
   // ---------- Datum/Zeit: immer Europe/Berlin, unabhängig vom Gerät ----------
   const fDate = new Intl.DateTimeFormat("de-DE", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const fDateShort = new Intl.DateTimeFormat("de-DE", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" });
@@ -150,7 +169,7 @@
   }
 
   window.DT = {
-    TZ, cfg, h, append, clear, fmtDate, fmtDateShort, fmtTime, fmtStamp, fmtRange, localParts, dateKey,
+    TZ, cfg, h, append, clear, icon, ICONS, CATEGORIES, fmtDate, fmtDateShort, fmtTime, fmtStamp, fmtRange, localParts, dateKey,
     nowLocal, groupByDate, newKey, ApiError, configured, rpc, buildIcs, downloadIcs, icsFold, icsEscape,
   };
 })();

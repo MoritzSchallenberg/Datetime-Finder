@@ -6,19 +6,39 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co; base-uri 'none'; form-action 'none'">
-  <meta name="theme-color" content="#faf8f5">
+  <meta name="theme-color" content="#FFF8F3">
   <title>Lass uns einen Termin finden</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
   <main class="wrap">
-    <h1>Lass uns einen Termin finden</h1>
+    <header class="page-head">
+      <h1>Lass uns einen Termin finden</h1>
+      <svg class="cups" viewBox="0 0 120 84" aria-hidden="true" focusable="false">
+        <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4">
+          <path class="c-star" d="M14 14l1.6 3.4 3.4 1.6-3.4 1.6L14 24l-1.6-3.4L9 19l3.4-1.6z"/>
+          <path class="c-star" d="M104 8l1.2 2.4 2.4 1.2-2.4 1.2L104 15l-1.2-2.2-2.4-1.2 2.4-1.2z"/>
+          <path class="c-heart" d="M60 22s-7-4.2-7-9a4 4 0 0 1 7-2.4 4 4 0 0 1 7 2.4c0 4.8-7 9-7 9z"/>
+          <g transform="rotate(-8 38 56)">
+            <path class="c-cup1" d="M20 40h32v14a14 14 0 0 1-14 14h-4a14 14 0 0 1-14-14z"/>
+            <path class="c-line" d="M52 44h4a6 6 0 0 1 0 12h-4"/>
+            <path class="c-line" d="M30 30c0 3 2 3 2 6M40 28c0 3 2 3 2 6"/>
+          </g>
+          <g transform="rotate(8 82 56)">
+            <path class="c-cup2" d="M68 40h32v14a14 14 0 0 1-14 14h-4a14 14 0 0 1-14-14z"/>
+            <path class="c-line" d="M68 44h-4a6 6 0 0 0 0 12h4"/>
+            <path class="c-line" d="M80 28c0 3 2 3 2 6M90 30c0 3 2 3 2 6"/>
+          </g>
+          <path class="c-line" d="M22 76h76"/>
+        </g>
+      </svg>
+    </header>
     <div id="notice" aria-live="polite"></div>
     <div id="app" aria-live="polite">
       <p class="loading">Lädt …</p>
     </div>
   </main>
-  <div id="demo-banner" class="demo-banner" hidden>DEMOMODUS – fiktive Termine</div>
+  <div id="demo-banner" class="demo-banner" hidden>DEMOMODUS – fiktive Daten</div>
   <script src="assets/config.js"></script>
   <script src="assets/common.js"></script>
   <script src="assets/guest.js"></script>

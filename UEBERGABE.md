@@ -1,6 +1,6 @@
 # Übergabe: „Termin finden – Moritz & Lara“
 
-> Für einen neuen Claude-Chat: Bitte diese Datei und danach `README.md` lesen. Hier steht der vollständige Projektstand vom 29.11.2026 (zuletzt aktualisiert am Ende des dritten Chats auf dem Linux-Rechner).
+> Für einen neuen Claude-Chat: Bitte diese Datei und danach `README.md` lesen. Hier steht der vollständige Projektstand vom 29.11.2026 (zuletzt aktualisiert im vierten Chat auf dem Linux-Rechner).
 
 ## Ziel
 Eine Web-App, in der Lara über einen persönlichen Link in einem **Wochenraster einträgt, wann sie Zeit hat**, und je Zeit wählt, worauf sie am meisten Lust hat. Moritz sucht in der Verwaltung daraus einen Termin aus und legt das Treffen fest. Lara sieht es und kann es als .ics in ihren Kalender übernehmen.
@@ -10,6 +10,16 @@ Eine Web-App, in der Lara über einen persönlichen Link in einem **Wochenraster
 - Moritz' eigene Termine fallen ganz weg.
 - Lara wählt erst Zeiten, dann je Zeit ihre Lieblingsaktivität.
 - Eingabe als Wochenraster zum Antippen (nicht Monatskalender + von–bis).
+
+**Weiterentwicklung in Chat 4 (29.11.2026, Folgeauftrag „schöner, süßer, vielseitiger“):**
+- Design: Creme/Beerenrot/Rosé/Salbei, zentrale CSS-Variablen, abgerundete Systemschrift, lokales SVG-Iconset (`docs/assets/icons.svg`), Tassen-Illustration neben der unveränderten Überschrift, dezente Animationen (aus bei reduzierter Bewegung).
+- Katalog: 20 konkrete Aktivitäten als Daten (Kategorien, Icon, ca.-Dauer, `requires_release`, Zeitraum `available_from/until`). Weihnachtsmarkt + Schlittschuhlaufen nur nach Freigabe pro Einladung.
+- Mehrere Wünsche pro Zeit mit Favorit; „Ich bin für alles offen“ (`mode=open`), „Überrasch mich“ (`mode=surprise`, optional beschränkt auf Wünsche), eigene Idee; „Für alle Zeiten übernehmen“ mit Rückfrage; Getränke-Wunsch.
+- Smartphone: Tagesansicht (Tagesleiste + Stundenfelder + Schnellauswahl), ab 720 px Wochenraster.
+- Ticketkarte mit Countdown, Nachricht von Moritz, Zusatz („danach etwas trinken“), Zusatztext aus Einstellungen.
+- Verwaltung: Katalogpflege, Freigaben, Vorschau (`index.html?vorschau`, nutzt Admin-Sitzung, sendet nichts), „Passt das?“-Tabelle, Einstellungen (Ticket-Text, Stunden, Schnellauswahl).
+- Migration `20261201000000_wishes_catalog.sql` mit Sicherung `_backup_v3_*` und Altdaten-Umwandlung. Kein Docker → `supabase db dump` geht nicht, daher die Sicherung in der Migration.
+- Geprüft lokal: 36 DB-Tests, 84 Browser-Prüfungen (Skript im Scratchpad, nicht im Repo). **Live noch nicht eingespielt** (siehe „Offen“).
 
 ## Entscheidungen
 - **Hosting:** Die Oberfläche läuft auf **GitHub Pages**, Daten und Logik in **Supabase** (Postgres). Der Nutzer wollte eine GitHub Page. Weil Pages keinen Server hat, kam Supabase dazu.
@@ -40,7 +50,7 @@ supabase/
   demo_seed.sql              fiktive Demodaten einspielen (is_demo, strikt getrennt von echten Daten)
   demo_remove.sql            Demodaten entfernen
   functions/notify-email/index.ts          E-Mail-Versand (Resend), Status pending → sending → sent/failed
-tests/conftest.py, tests/test_logic.py      27 Datenbanktests (pytest + psycopg, brauchen TEST_DATABASE_URL; spielen alle Migrationen ein)
+tests/conftest.py, tests/test_logic.py      36 Datenbanktests (pytest + psycopg, brauchen TEST_DATABASE_URL; spielen alle Migrationen ein)
 README.md                    deutsche Anleitung (Einrichtung, Nutzung, E-Mail, Demo, Tests, Prüfübersicht)
 .env.example                 Vorlage ohne echte Zugangsdaten
 requirements-dev.txt         pytest, psycopg[binary]
@@ -71,6 +81,7 @@ requirements-dev.txt         pytest, psycopg[binary]
 - Umbau live: Migration `20261130000000_guest_availability.sql` eingespielt (beide Migrationen remote = lokal), Commit `e6e9a61` gepusht, Pages gebaut. Live-Kurztest: neue Funktion antwortet, alte `guest_finalize` ist weg, Admin-Funktion und Tabelle ohne Login gesperrt.
 
 ### Offen
+- **Chat 4:** Migration `20261201000000_wishes_catalog.sql` live einspielen (`npx supabase db push --remote --yes`) und Frontend pushen – immer zusammen. Danach Vorschau in der Verwaltung öffnen und kurz durchklicken.
 - Admin-Zugang bestätigen (siehe oben), dann Einladung erstellen und Link an Lara.
 - Kurztest live: Lara-Link öffnen, Zeiten senden, in der Verwaltung festlegen.
 - Test auf echtem iPhone, optional E-Mail (Resend) einrichten.

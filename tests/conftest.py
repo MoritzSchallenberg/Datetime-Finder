@@ -75,7 +75,7 @@ def db(db_url):
         insert into activities overriding system value select * from _activities_seed;
         delete from auth.users;
         update app_settings set value = 'false' where key = 'email_enabled';
-        update app_settings set value = '' where key = 'extra_program';
+        update app_settings set value = '' where key in ('extra_program', 'ticket_note');
     """)
     # Feste "Jetzt"-Zeit für reproduzierbare Tests.
     conn.execute("set datetool.now = '2026-11-29 12:00:00+00'")
@@ -96,7 +96,7 @@ class Helper:
         return row[0] if row and len(row) == 1 else row
 
     def act(self, name):
-        return self.one("select id from activities where name = %s", name)
+        return self.one("select id from activities where name = %s order by kind = 'concrete' desc limit 1", name)
 
     def set_duration(self, name, minutes):
         self.conn.execute("update activities set duration_min = %s where name = %s", (minutes, name))
@@ -109,22 +109,32 @@ class Helper:
             (inv, token, token))
         return inv, token
 
-    def save(self, token, windows, message=""):
-        """windows: Liste von (datum, beginn, ende[, aktivität[, eigene idee]])."""
+    def wish(self, spec):
+        """spec: None -> offen für alles; "Name" -> ein Wunsch; dict(acts=[...], fav=, mode=, custom=)."""
+        if spec is None:
+            return {"activity_ids": [], "favorite_id": None, "mode": "open", "custom_text": ""}
+        if isinstance(spec, str):
+            spec = {"acts": [spec]}
+        return {"activity_ids": [self.act(a) for a in spec.get("acts", [])],
+                "favorite_id": self.act(spec["fav"]) if spec.get("fav") else None,
+                "mode": spec.get("mode"), "custom_text": spec.get("custom", "")}
+
+    def save(self, token, windows, message="", drink=False, key=None):
+        """windows: Liste von (datum, beginn, ende[, wunsch-spec])."""
         payload = []
         for w in windows:
-            date, start, end, act, custom = (list(w) + [None, ""])[:5]
-            payload.append({"date": date, "start": start, "end": end,
-                            "activity_id": self.act(act) if act else None, "custom_text": custom})
-        return self.one("select guest_save_availability(%s, %s::jsonb, %s)",
-                        token, json.dumps(payload), message)
+            date, start, end = w[:3]
+            spec = w[3] if len(w) > 3 else None
+            payload.append({"date": date, "start": start, "end": end, **self.wish(spec)})
+        return self.one("select guest_save_availability(%s, %s::jsonb, %s, %s, %s)",
+                        token, json.dumps(payload), message, drink, key or uuid.uuid4().hex)
 
     def window_id(self, start_iso):
         return self.one("select id from guest_windows where start_at = %s::timestamptz", start_iso)
 
-    def confirm(self, window_id, date, start, end, activity="Minigolf", location=""):
-        return self.one("select admin_confirm_window(%s, %s, %s, %s, %s, %s, %s)",
-                        window_id, date, start, end, self.act(activity), activity, location)
+    def confirm(self, window_id, date, start, end, activity="Minigolf", location="", note="", addon=""):
+        return self.one("select admin_confirm_window(%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        window_id, date, start, end, self.act(activity), activity, location, note, addon)
 
     def admin(self):
         uid = str(uuid.uuid4())

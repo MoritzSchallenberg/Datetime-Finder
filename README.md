@@ -1,6 +1,6 @@
 # Termin finden – Moritz & Lara
 
-Kleine Web-App: Lara trägt über ihren persönlichen Link in einem Wochenraster ein, wann sie Zeit hat, und wählt je Zeit, worauf sie am meisten Lust hat. Moritz sucht in der Verwaltung daraus einen Termin aus und legt das Treffen fest. Lara sieht es sofort und kann es in ihren Kalender übernehmen.
+Kleine Web-App: Lara wählt über ihren persönlichen Link, wann sie Zeit hat, und wünscht sich je Zeit eine oder mehrere Aktivitäten (mit Favorit, „offen für alles“, „Überrasch mich“ oder eigener Idee). Moritz sucht in der Verwaltung daraus einen passenden Termin aus. Lara sieht ihn als kleine Terminkarte mit Countdown und kann ihn in ihren Kalender übernehmen.
 
 - **Oberfläche:** statische Seiten in `docs/` → GitHub Pages
 - **Daten & Logik:** Supabase (Postgres). Die gesamte Terminlogik läuft serverseitig als Datenbankfunktionen mit Transaktionen.
@@ -50,19 +50,21 @@ Lokal ansehen: `python -m http.server 8080 -d docs` → <http://localhost:8080/a
 ## Nutzung
 
 ### Moritz (Verwaltung, `admin.html`)
-- **Einladung:** Klicke „Einladung erstellen“ und dann **„Link kopieren“**. Den Link kannst du jederzeit wieder kopieren. Außerdem gibt es „Neuen Link erzeugen“ (der alte Link wird sofort ungültig), „Deaktivieren“ und „Zurücksetzen“ (löscht Laras Zeiten und hebt ein Treffen auf).
-- **Laras Zeiten:** Hier siehst du jede Zeit, die Lara eingetragen hat, mit ihrem Aktivitätswunsch und ihrer Nachricht. Mit **„Termin daraus machen …“** legst du Beginn, Ende, Aktivität und Treffpunkt fest. Beginn und Ende sind vorausgefüllt (Dauer der gewünschten Aktivität) und müssen innerhalb ihrer Zeit liegen, das prüft der Server. Danach steht das Treffen, und Lara sieht es sofort.
-- **Festgelegtes Treffen:** Kalenderdatei, Ändern und Aufheben (mit Rückfrage). Nach dem Aufheben kann Lara ihre Zeiten anpassen und neu senden. „Neue Abstimmung eröffnen“ löscht ihre Zeiten, und sie trägt neu ein.
-- **Änderungen an einem festgelegten Treffen:** Eine neue Zeit, ein neues Datum oder eine neue Aktivität geht als **Vorschlag an Lara**. Der alte Termin gilt, bis sie zustimmt. Nur ein geänderter Treffpunkt wird sofort übernommen und ihr angezeigt.
-- **Aktivitäten:** Dauer, optionaler Treffpunkt, Reihenfolge (↑↓), aktiv/deaktiviert, neue hinzufügen. Die Dauer dient als Vorschlag für das Ende des Treffens.
-- **Benachrichtigungen** erscheinen dauerhaft oben (z. B. „Lara hat eingetragen, wann sie Zeit hat“) und werden alle 20 Sekunden aktualisiert.
-- **Weiterer Programmpunkt** (z. B. „danach noch ein Getränk“): unter Einstellungen. Wird nur angezeigt, wenn er eingetragen ist.
+- **Einladung:** „Einladung erstellen“ → **„Link kopieren“**. Außerdem „Neuen Link erzeugen“ (alter Link sofort ungültig), „Deaktivieren“, „Zurücksetzen“ (löscht Laras Zeiten und Wünsche, hebt ein Treffen auf).
+- **Vorschau ansehen:** öffnet `index.html?vorschau` (im Demomodus `?vorschau=demo`) mit deiner Anmeldung. Sie zeigt den aktuellen Katalog und die Freigaben, ist mit „VORSCHAU“ gekennzeichnet und speichert oder sendet nichts.
+- **Freigaben für diese Einladung:** Aktivitäten mit „nur nach Freigabe“ (z. B. Weihnachtsmarkt, Schlittschuhlaufen) erscheinen erst, wenn du sie hier ankreuzt. Termine, Preise und Reservierungen prüfst du selbst.
+- **Laras Zeiten und Wünsche:** jede Zeit mit allen Wünschen (★ = Favorit), „offen für alles“, Überraschungswunsch, eigener Idee, Getränke-Wunsch und Nachricht. Die Tabelle „Passt das?“ zeigt je Wunsch, ob Dauer und Freigabe wirklich passen. Bei „offen“ oder „Überrasch mich“ ohne Wünsche zeigt sie, was infrage kommt.
+- **„Termin daraus machen …“:** vorbelegt mit dem Favoriten (sonst dem ersten passenden Wunsch). Beginn/Ende müssen in Laras Zeit liegen (prüft der Server). Optional: kurze Nachricht für die Terminkarte und – falls Lara es sich wünscht – „danach noch etwas trinken“ mit eigener Dauer. Das verlängert das Ende sichtbar, aber nie über Laras Zeit hinaus.
+- **Festgelegtes Treffen:** Kalenderdatei, Ändern (Zeit/Aktivität → Vorschlag an Lara; nur Treffpunkt → sofort), Aufheben.
+- **Aktivitäten:** Titel, Kartentext, Symbol (einheitliches lokales Iconset), ungefähre Dauer (wird als „ca.“ angezeigt), Kategorien (Gemütlich, Spiel & Spaß, Draußen, Essen & Trinken), „nur nach Freigabe“, optionaler Zeitraum („nur ab/bis“), aktiv/deaktiviert, Reihenfolge. Neue Varianten (z. B. Schwarzlicht-Minigolf) einfach hinzufügen. Änderungen verändern keine gespeicherten Antworten und keine festgelegten Treffen.
+- **Einstellungen:** Zusatztext für die Terminkarte, weiterer Programmpunkt, angebotene Stunden (Standard 8–24 Uhr), Schnellauswahl-Knöpfe (Standard Vormittags 9–12, Nachmittags 14–18, Abends 18–22), E-Mail.
+- **Benachrichtigungen:** „Lara hat ihre Wünsche geschickt“, bei Änderungen „… hat ihre Antwort aktualisiert (Version n)“.
 
 ### Lara (persönlicher Link)
-1. **Zeit eintragen:** Wochenraster (08–24 Uhr, stundenweise). Stunden antippen, ein Tipp auf den Tag markiert den ganzen Tag, mit den Pfeilen blättert sie bis zu 26 Wochen weiter. Vergangene Stunden sind gesperrt. Am Computer geht auch Ziehen mit der Maus und Bedienung per Pfeiltasten und Leertaste.
-2. **Aktivität wählen:** Für jede zusammenhängende Zeit wählt sie, worauf sie am meisten Lust hat (oder „Egal“, „Überrasch mich“, eine eigene Idee). Ist eine Aktivität länger als die Zeit, erscheint ein Hinweis.
-3. **Absenden:** Zusammenfassung, optionale Nachricht, „An Moritz senden“.
-4. Danach sieht sie „Deine Zeiten sind bei Moritz angekommen“ und kann sie ändern, bis Moritz einen Termin festlegt. Steht das Treffen, erscheint die Bestätigung mit „In Kalender übernehmen“ (.ics). Der Stand bleibt beim Neuladen und auf anderen Geräten erhalten.
+1. **Wann passt es dir?** Auf dem Smartphone: Tagesleiste oben, darunter die Stunden des Tages als große Felder und Schnellauswahl (z. B. „Nachmittags“, „Ganzer Tag“). Ab 720 px Breite: Wochenraster (Maus ziehen, Pfeiltasten + Leertaste). Beide Ansichten nutzen dieselbe Auswahl. Direkt zusammenhängende Stunden werden zu einem Zeitfenster, Lücken bleiben erhalten. Vergangene Stunden (nach Berliner Zeit) sind gesperrt.
+2. **Worauf hast du Lust?** Je Zeitfenster mehrere Aktivitäten, ein Favorit (Stern), Filter nach Kategorie (Auswahl bleibt erhalten), „Ich bin für alles offen“ (schließt Wünsche aus), „Überrasch mich 🎲“ (beschränkt auf gewählte Wünsche, sonst alles Passende), „Eigener Vorschlag“ (leer zählt nicht). „Für alle Zeiten übernehmen“ fragt nach, bevor andere Wünsche überschrieben werden. Ist eine Aktivität länger als die Zeit, steht das an der Karte, mit „Zeit erweitern“. Werden zwei Zeiten mit unterschiedlichen Wünschen zusammengelegt, werden sie zusammengeführt angezeigt und Lara bestätigt („Passt so“). Optional: „Danach noch etwas trinken?“
+3. **So könnte unsere gemeinsame Zeit aussehen:** Karten je Zeit mit „Zeit ändern“/„Wünsche ändern“, Nachricht, „An Moritz senden“.
+4. Nach dem Speichern: „Deine Wünsche sind bei Moritz angekommen 💌“ (einmal kurz Herzchen/Sternchen). Ändern bleibt möglich, bis ein Treffen feststeht, und wird als „Aktualisierte Antwort“ gekennzeichnet. Steht das Treffen: Ticketkarte „Unser Treffen steht ✨“ mit Countdown und „In Kalender übernehmen“.
 
 ## Benachrichtigungen per E-Mail (optional)
 
@@ -94,40 +96,50 @@ Demodaten sind fiktiv: eine eigene Demo-Einladung (`is_demo`) mit erfundenen fre
 - Einladungstoken haben 244 Bit kryptografischen Zufall, sind widerrufbar und stehen nicht im Code. Laras Link trägt den Token im `#`-Teil. Dieser Teil wird nie an einen Server übertragen und landet daher nicht in Server-Logs oder im Referrer.
 - Festlegen: Transaktion mit Zeilensperre auf die Einladung, erneute Prüfung von Laras Zeit direkt vor dem Speichern und ein Unique-Index (höchstens ein aktives Treffen pro Einladung). Lara kann ihre Zeiten nach dem Festlegen nicht mehr ändern.
 - Zeiten werden als eindeutige Zeitpunkte (`timestamptz`) gespeichert und in Europe/Berlin angezeigt, unabhängig von der Zeitzone des Geräts. Die .ics-Datei nutzt UTC. Uhrzeiten, die es wegen der Zeitumstellung nicht gibt, werden abgelehnt.
-- Keine Tracker, keine externen Skripte, eine strikte Content-Security-Policy. Der Browser-Speicher hält nur einen Entwurf und die Admin-Sitzung.
+- Keine Tracker, keine externen Skripte oder Schriften, eine strikte Content-Security-Policy. Eigene Ideen und Nachrichten werden nur als Text ausgegeben (kein HTML). Der Browser-Speicher hält nur einen Entwurf und die Admin-Sitzung.
+- Absenden ist wiederholungssicher (Anfrageschlüssel): Doppelklick oder Netzfehler erzeugen keine doppelte Antwort und keine zweite Benachrichtigung.
+- Bewegung ist dezent und entfällt bei „Bewegung reduzieren“. Schrift wächst mit der Browser-Schriftgröße.
+
+## Datenmodell und Migrationen
+Die Migrationen in `supabase/migrations/` werden der Reihe nach eingespielt (`supabase db push`). Bereits eingespielte Migrationen werden nie geändert.
+- `20261129…_datetool.sql`: ursprüngliches Schema.
+- `20261130…_guest_availability.sql`: Lara trägt Zeiten ein (`guest_windows`).
+- `20261201…_wishes_catalog.sql`: Katalog mit 20 Aktivitäten (Kategorien, Freigabe, Zeitraum), mehrere Wünsche pro Zeit (`activity_ids`, `favorite_id`, `mode` = `open`/`surprise`, `custom_text`), Getränke-Wunsch, Ticket-Notizen, Einstellungen. **Datensicherung:** Vor der Umwandlung werden `activities`, `guest_windows`, `invitations` und `meetings` vollständig nach `_backup_v3_*` kopiert. Alte Einzelwünsche werden übernommen: konkrete Aktivität → Auswahl mit einem Element, „Überrasch mich“ → `surprise`, eigene Idee bleibt, „egal“ → `open`. Die alte Spalte `activity_id` bleibt unverändert erhalten. Vorhandene Dauern bleiben, neue sind bearbeitbare Richtwerte.
 
 ## Tests
 
-Automatisierte Tests (`tests/test_logic.py`, 27 Fälle) prüfen die Datenbanklogik gegen ein echtes Postgres (alle Migrationen der Reihe nach):
+Datenbanktests (`tests/test_logic.py`, 36 Fälle) gegen ein echtes Postgres mit allen Migrationen, darunter ein Test, der die Altdaten-Umwandlung (Migration 2 → 3) prüft:
 ```
 pip install -r requirements-dev.txt
 export TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres
 pytest -q
 ```
-Lokales Postgres z. B. über `supabase start` (Docker), eine normale PostgreSQL-Installation (Version 15 oder neuer) oder `pip install pgserver`. Ohne `TEST_DATABASE_URL` werden die Tests übersprungen.
+Ohne Docker geht ein Wegwerf-Postgres mit `pip install pgserver` (siehe UEBERGABE.md).
 
-### Prüfübersicht (Stand 29.11.2026)
+### Prüfübersicht (Stand 29.11.2026, alles lokal)
 
-| Fall | Wie geprüft | Ergebnis |
+| Prüfung | Wie | Ergebnis |
 |---|---|---|
-| Zeiten speichern, ersetzen, neu laden / zweites Gerät | DB-Tests `test_save_windows…`, `test_saving_replaces…` | ✅ |
-| Ungültige Zeiten (Vergangenheit, Ende vor Beginn, Überschneidung, Zeitumstellung, > 1 Jahr) | DB-Test `test_window_validation` | ✅ |
-| Eigene Idee braucht Text, deaktivierte Aktivität abgelehnt | DB-Tests | ✅ |
-| Benachrichtigung an Moritz nach dem Senden | DB-Test + UI-Test | ✅ |
-| Bestätigen nur innerhalb von Laras Zeit, höchstens ein Treffen | DB-Tests, davon einer mit 6 parallelen Verbindungen | ✅ |
-| Lara ersetzt Zeiten, während Moritz bestätigt | DB-Test `test_confirm_replaced_window…` | ✅ |
-| Aufheben, neue Abstimmung, Zurücksetzen | DB-Tests | ✅ |
-| Änderung durch Moritz → Vorschlag; nur Treffpunkt → sofort | DB-Test | ✅ |
-| Sommer-/Winterzeit | DB-Test | ✅ |
-| Ungültiger/widerrufener Token, Rechte ohne Anmeldung | DB-Tests | ✅ |
-| E-Mail nicht eingerichtet / Versand scheitert | DB-Test `test_email_status_flow…` | ✅ |
-| Smartphone 390 px: Raster ohne seitliches Scrollen, Antippen, ganzer Tag, Wochenwechsel, Zurück behält Angaben, Senden, Neuladen | Browser-Test (Chromium, echte Seiten, RPCs gegen lokales Postgres mit echter Migration), 48 Prüfungen | ✅ |
-| Tastatur (Pfeiltasten, Leertaste), Ziehen mit der Maus | Browser-Test Desktop | ✅ |
-| Verwaltung: Zeiten sehen, Termin festlegen, außerhalb abgelehnt, Lara sieht Treffen | Browser-Test | ✅ |
+| Mehrfachwünsche, Favorit, Regeln für offen/Überraschung/eigene Idee (auch nur Leerzeichen/Tabs) | DB-Tests | ✅ |
+| Altdaten: alte Einzelwünsche + „egal“ korrekt übernommen, Sicherung angelegt, alter Link zeigt alles | DB-Test + Browser-Test mit Alt-Einladung | ✅ |
+| 20 Aktivitäten, Kochen/Bib nicht vorhanden, Café & Lernen vorhanden, Dauern übernommen | DB-Test | ✅ |
+| Saisonale Aktivität ohne Freigabe nicht angeboten, Zeitraum geprüft, deaktivierte bleibt in alten Antworten lesbar | DB-Tests | ✅ |
+| Zu lange Aktivität: gespeichert, aber als „passt nicht“ markiert, nicht festlegbar | DB-Test + Browser | ✅ |
+| Wiederholte Anfrage: genau eine Antwort, eine Benachrichtigung | DB-Test | ✅ |
+| Vorschau ohne Nebenwirkungen | DB-Test + Browser | ✅ |
+| Zeitfenster, Lücke bleibt, Zusammenlegen mit unterschiedlichen Wünschen → Rückfrage | Browser (375 px) | ✅ |
+| Gerät in anderer Zeitzone (New York): nur zukünftige Berliner Stunden | Browser | ✅ |
+| 375 / 390 / 430 px und 1100 px: kein seitliches Scrollen, Tagesansicht bzw. Raster | Browser | ✅ |
+| Schrift 150 %, Tastatur (Pfeile, Leertaste, sichtbarer Fokus), reduzierte Bewegung | Browser | ✅ |
+| Absenden, Neuladen, Ändern als „aktualisierte Antwort“, Fragment bleibt erhalten | Browser | ✅ |
+| Festlegen mit Getränke-Zusatz und Nachricht → Ticket, Countdown, .ics | Browser | ✅ |
+| Kontraste der Farben (WCAG): Text ≥ 4,5:1, Bedienelemente ≥ 3:1 | berechnet | ✅ |
 
-Noch offen: ein Test auf einem echten iPhone (Raster bedienen, Import der .ics-Datei über Safari) und der echte E-Mail-Versand über Resend.
+Browser-Test: Chromium über Playwright, echte Seiten aus `docs/`, Datenbankaufrufe gegen lokales Postgres mit den echten Migrationen, 84 Prüfungen (Skript liegt nicht im Repo).
+
+**Noch nicht geprüft:** echtes iPhone/Android-Gerät, Safari und Firefox, Screenreader, echter E-Mail-Versand, Ausführung gegen das Live-Supabase-Projekt.
 
 ## Grenzen dieser Version
-- Das Raster arbeitet stundenweise von 08 bis 24 Uhr. Moritz kann beim Festlegen aber minutengenau innerhalb von Laras Zeit wählen.
+- Zeiten stundenweise. Moritz kann beim Festlegen minutengenau innerhalb von Laras Zeit wählen.
 - Keine automatische Kalendersynchronisation. Nach Änderungen muss die .ics-Datei neu importiert werden.
-- Keine Recherche von Öffnungszeiten, Kinovorstellungen oder Tickets.
+- Keine Recherche von Öffnungszeiten, Veranstaltungen, Preisen oder Tickets.
